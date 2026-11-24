@@ -6,8 +6,8 @@
 
     naplots.plot_netanal(netanal)
     found = find_resonances_in_netanal(netanal[crs.module[1].index()])
-    naplots.plot_resonance_search(found)
-    naplots.plot_candidate_details(found)
+    naplots.plot_resonance_search(netanal)
+    naplots.plot_candidate_details(netanal)
 
 Plotters accept a single module's result or results keyed by module ID.
 Candidate panels show sampled dips with the finder's depth and width markers.
@@ -21,8 +21,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 
-from rfmux.core.transferfunctions import convert_dacunits_to_dbm, convert_roc_to_dbm
-from rfmux.tuning import magnitude_db
+from rfmux.core.transferfunctions import convert_roc_to_dbm
+from rfmux.tuning import load_resonance_search
 
 __all__ = [
     "BATCH_SIZE",
@@ -95,7 +95,7 @@ def _titled(fig, text):
 
 
 def plot_netanal(
-    netanal, phase=True, reference=None, figsize=(14.0, 8.0), title=None,
+    netanal, phase=True, figsize=(14.0, 8.0), title=None,
     *, normalize: bool = True,
 ):
     """|S21| and phase against frequency, one figure per trace measured.
@@ -105,44 +105,26 @@ def plot_netanal(
             module identifier, or one module's output out of it. A figure is
             drawn for each module in it.
         phase: draw the phase in a second panel under the magnitude.
-        reference: optional magnitude in readout counts that maps to 0 dB.
-            Overrides drive normalization when supplied. None uses the saved
-            drive power, rather than an off-resonance baseline.
         figsize: ``(width, height)`` of the whole figure, in inches.
         title: overrides the figure title.
-        normalize: subtract drive power from received power in dBm, using
-            each module's saved ``dac_scale_dbm`` and the trace's
-            ``sweep_amplitude``. False shows received power in dBm and needs
-            no DAC scale. An explicit reference takes precedence.
+        normalize: use the saved drive-referenced ``magnitude_db`` array.
+            False shows received power in dBm.
 
     Raises:
-        ValueError: if drive normalization lacks a finite DAC scale or a
-            finite, positive drive amplitude.
+        ValueError: if the measurement has no drive-referenced magnitude.
     """
-    for label, module_netanal in labelled_traces(netanal, "sweep").items():
-        trace = module_netanal["results"]
+    for label, na_module_output in labelled_traces(netanal, "sweep").items():
+        trace = na_module_output["results"]
         frequencies = np.asarray(trace["frequencies"])
         iq = np.asarray(trace["iq_counts"])
-        if reference is not None:
-            magnitude = magnitude_db(iq, reference)
-            ylabel = "|S21| [dB, reference-normalized]"
+        if normalize:
+            magnitude = trace["magnitude_db"]
+            if magnitude is None:
+                raise ValueError("No drive-referenced magnitude; use normalize=False.")
+            ylabel = "|S21| [dB, drive-referenced]"
         else:
             magnitude = convert_roc_to_dbm(np.abs(iq))
             ylabel = "received power [dBm]"
-            if normalize:
-                dac_scale = module_netanal.get("dac_scale_dbm")
-                if dac_scale is None or not np.isfinite(dac_scale):
-                    raise ValueError(
-                        "Drive-referenced dB requires a finite dac_scale_dbm; "
-                        "use normalize=False to plot received power in dBm."
-                    )
-                drive = trace.get("sweep_amplitude")
-                if drive is None or not np.isfinite(drive) or drive <= 0:
-                    raise ValueError(
-                        "Drive normalization requires a finite, positive amplitude."
-                    )
-                magnitude -= convert_dacunits_to_dbm(drive, dac_scale)
-                ylabel = "|S21| [dB, drive-referenced]"
 
         with plt.rc_context(PLOT_STYLE):
             nrows = 2 if phase else 1
@@ -172,30 +154,31 @@ def plot_netanal(
 
 
 def plot_resonance_search(
-    search, figsize=(16.0, 6.0), title=None, mark_rejected=True
+    netanal, figsize=(16.0, 6.0), title=None, mark_rejected=True
 ):
     """Plot the searched trace with accepted candidates circled and rejected ones marked.
 
     Args:
-        search: a :class:`~rfmux.tuning.ResonanceSearch`, or a dict of them
-            keyed by module identifier if you searched several modules and kept
-            them that way. A figure is drawn for each.
+        netanal: one module's output, or outputs keyed by module identifier,
+            containing saved resonance searches. A figure is drawn for each.
         figsize: ``(width, height)`` of the whole figure, in inches.
         title: overrides the figure title.
         mark_rejected: draw the rejected candidates as well as the accepted.
     """
-    for label, found in labelled_traces(search, "search").items():
+    for label, na_module_output in labelled_traces(netanal, "sweep").items():
+        found = load_resonance_search(na_module_output)
+        trace = na_module_output["results"]
         with plt.rc_context(PLOT_STYLE):
             fig, panel = plt.subplots(figsize=figsize, constrained_layout=True)
 
             panel.plot(
-                found.frequencies_hz / 1e6, found.magnitude_db, lw=0.9, zorder=1,
+                trace["frequencies"] / 1e6, trace["magnitude_db"], lw=0.9, zorder=1,
             )
             if found.candidates:
                 indices = [c.index for c in found.candidates]
                 panel.scatter(
-                    found.frequencies_hz[indices] / 1e6,
-                    found.magnitude_db[indices],
+                    trace["frequencies"][indices] / 1e6,
+                    trace["magnitude_db"][indices],
                     s=200, facecolor="none", edgecolor=FOUND_COLOUR, lw=2, zorder=3,
                     label=f"found ({len(found.candidates)})",
                 )
@@ -226,7 +209,7 @@ def plot_resonance_search(
 
 
 def plot_candidate_details(
-    search,
+    netanal,
     include_rejected=False,
     span_widths=4.0,
     ncols=None,
@@ -239,8 +222,8 @@ def plot_candidate_details(
     Markers use the resonance finder's measurements. They are not fitted Q values.
 
     Args:
-        search: a :class:`~rfmux.tuning.ResonanceSearch`, or a dict of them
-            keyed by module identifier.
+        netanal: one module's output, or outputs keyed by module identifier,
+            containing saved resonance searches.
         include_rejected: show rejected candidates and their rejection reasons.
         span_widths: how many measured widths either side of the candidate to
             show. Widened automatically when that would be too few samples to
@@ -250,7 +233,9 @@ def plot_candidate_details(
         title: overrides the figure title. The batch marker is still appended.
         batchlen: candidates per figure; None uses one figure.
     """
-    for label, found in labelled_traces(search, "search").items():
+    for label, na_module_output in labelled_traces(netanal, "sweep").items():
+        found = load_resonance_search(na_module_output)
+        trace = na_module_output["results"]
         shown = list(found.candidates)
         if include_rejected:
             # In frequency order, so a rejected candidate sits next to the
@@ -264,7 +249,7 @@ def plot_candidate_details(
                    if found.rejected else ", and found nothing.")
             )
 
-        spacing = float(np.mean(np.diff(found.frequencies_hz)))
+        spacing = float(np.mean(np.abs(np.diff(trace["frequencies"]))))
         batches = _batches(shown, batchlen)
         # One column count for every figure, taken from a full batch, so that
         # a short final batch is drawn at the same width as the ones before it.
@@ -273,7 +258,7 @@ def plot_candidate_details(
 
         for batch_number, batch in enumerate(batches, start=1):
             _draw_candidate_batch(
-                batch, found, spacing, span_widths, columns, panel_size,
+                batch, trace, spacing, span_widths, columns, panel_size,
                 _batch_title(
                     title, label, len(shown), len(found), found, batch_number,
                     len(batches),
@@ -294,7 +279,7 @@ def _batch_title(title, label, shown, accepted, found, batch_number, batch_count
 
 
 def _draw_candidate_batch(
-    batch, found, spacing, span_widths, columns, panel_size, title
+    batch, trace, spacing, span_widths, columns, panel_size, title
 ):
     """One figure, holding one batch of candidates."""
     with plt.rc_context(PLOT_STYLE):
@@ -317,17 +302,17 @@ def _draw_candidate_batch(
             # this plot exists to show.
             half = max(int(np.ceil(span_widths * candidate.width_hz / spacing)), 8)
             low = max(candidate.index - half, 0)
-            high = min(candidate.index + half + 1, len(found.frequencies_hz))
+            high = min(candidate.index + half + 1, len(trace["frequencies"]))
             panel.plot(
-                (found.frequencies_hz[low:high] - candidate.frequency_hz) / 1e3,
-                found.magnitude_db[low:high],
+                (trace["frequencies"][low:high] - candidate.frequency_hz) / 1e3,
+                trace["magnitude_db"][low:high],
                 ".-", ms=8, lw=1.2,
             )
 
             # Depth and width as the finder measured them. The width bar is
             # drawn centred; find_peaks' two crossings are usually a little
             # asymmetric.
-            floor = found.magnitude_db[candidate.index]
+            floor = trace["magnitude_db"][candidate.index]
             panel.vlines(0.0, floor, floor + candidate.depth_db, color=colour, lw=2.5)
             panel.hlines(
                 floor + candidate.depth_db / 2,

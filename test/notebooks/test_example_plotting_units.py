@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from rfmux.core.resonators import BiasPoint, Resonator, ResonatorCatalog
-from rfmux.core.transferfunctions import VOLTS_PER_ROC, convert_dacunits_to_dbm
+from rfmux.core.transferfunctions import VOLTS_PER_ROC, convert_dacunits_to_dbm, convert_roc_to_dbm
 from rfmux.tuning import (
     BiasReport, bifurcated_by_derivative,
     normalized_arc_speed, hysteresis_separation,
@@ -379,13 +379,16 @@ def test_normalized_iq_retains_count_units(plotters):
 
 
 def netanal_measurement(scale: float = 0.0, step: int = 0) -> dict:
-    block = measurement(scale)
-    block["measurement"] = "netanal"
-    block["results"] = block["results"][step]["upward"]["R1"]
-    block["results"]["sweep_amplitude_dbm"] = convert_dacunits_to_dbm(
-        block["results"]["sweep_amplitude"], scale
+    na_module_output = measurement(scale)
+    na_module_output["measurement"] = "netanal"
+    na_module_output["results"] = na_module_output["results"][step]["upward"]["R1"]
+    na_module_output["results"]["sweep_amplitude_dbm"] = convert_dacunits_to_dbm(
+        na_module_output["results"]["sweep_amplitude"], scale
     )
-    return block
+    trace = na_module_output["results"]
+    trace["magnitude_db"] = (
+        convert_roc_to_dbm(np.abs(trace["iq_counts"])) - trace["sweep_amplitude_dbm"])
+    return na_module_output
 
 
 def test_netanal_transmission_uses_each_modules_drive_power(plotters):
@@ -403,9 +406,9 @@ def test_netanal_transmission_uses_each_modules_drive_power(plotters):
 
 
 def test_netanal_received_power_needs_no_dac_scale(plotters):
-    block = netanal_measurement()
-    block["dac_scale_dbm"] = None
-    plotters.netanal.plot_netanal(block, phase=False, normalize=False)
+    na_module_output = netanal_measurement()
+    na_module_output["dac_scale_dbm"] = None
+    plotters.netanal.plot_netanal(na_module_output, phase=False, normalize=False)
     panel = plt.gcf().axes[0]
     np.testing.assert_allclose(
         panel.lines[0].get_ydata(), [-46.0206, -52.0412, -46.0206], atol=1e-4,
@@ -413,43 +416,34 @@ def test_netanal_received_power_needs_no_dac_scale(plotters):
     assert panel.get_ylabel() == "received power [dBm]"
 
 
-def test_netanal_missing_scale_requires_received_power_view(plotters):
-    block = netanal_measurement()
-    block["dac_scale_dbm"] = None
+def test_netanal_missing_magnitude_requires_received_power_view(plotters):
+    na_module_output = netanal_measurement()
+    na_module_output["dac_scale_dbm"] = None
+    na_module_output["results"]["magnitude_db"] = None
     with pytest.raises(ValueError, match="normalize=False"):
-        plotters.netanal.plot_netanal(block)
+        plotters.netanal.plot_netanal(na_module_output)
 
 
-def test_netanal_zero_drive_cannot_be_a_reference(plotters):
-    block = netanal_measurement()
-    block["results"]["sweep_amplitude"] = 0
-    with pytest.raises(ValueError, match="positive"):
-        plotters.netanal.plot_netanal(block)
-
-
-def test_netanal_explicit_count_reference_is_preserved(plotters):
-    block = netanal_measurement()
-    reference = abs(block["results"]["iq_counts"][0])
-    plotters.netanal.plot_netanal(block, reference=reference)
-    panel = plt.gcf().axes[0]
-    np.testing.assert_allclose(
-        panel.lines[0].get_ydata(), [0, -6.0206, 0], atol=1e-4,
-    )
-    assert panel.get_ylabel() == "|S21| [dB, reference-normalized]"
+def test_netanal_plot_uses_stored_magnitude(plotters):
+    na_module_output = netanal_measurement()
+    na_module_output["results"]["magnitude_db"] = np.array([-3., -9., -3.])
+    plotters.netanal.plot_netanal(na_module_output)
+    np.testing.assert_array_equal(
+        plt.gcf().axes[0].lines[0].get_ydata(), [-3., -9., -3.])
 
 
 def test_netanal_phase_is_unchanged_by_power_normalization(plotters):
-    block = netanal_measurement()
-    block["results"]["iq_counts"] *= np.exp(1j * np.deg2rad([30, -60, 90]))
-    plotters.netanal.plot_netanal(block)
+    na_module_output = netanal_measurement()
+    na_module_output["results"]["iq_counts"] *= np.exp(1j * np.deg2rad([30, -60, 90]))
+    plotters.netanal.plot_netanal(na_module_output)
     np.testing.assert_allclose(plt.gcf().axes[1].lines[0].get_ydata(), [30, -60, 90])
 
 
 def test_netanal_notebook_transmission_matches_module(plotters):
-    block = netanal_measurement(-12.0, 1)
-    trace = block["results"]
+    na_module_output = netanal_measurement(-12.0, 1)
+    trace = na_module_output["results"]
     namespace = {
-        "np": np, "plt": plt, "module_netanal_outputs": block,
+        "np": np, "plt": plt, "na_module_output": na_module_output,
         "netanal_results": trace, "netanal_iq_counts": trace["iq_counts"],
         "netanal_frequencies": trace["frequencies"],
     }
@@ -655,3 +649,23 @@ def test_workbook_fit_crosscheck_draws_measurements_and_a_title(plotters):
     panel = plt.gcf().axes[0]
     assert panel.get_title().startswith("R1: step 0, ")
     assert any(len(line.get_xdata()) == 3 for line in panel.lines)
+
+
+@pytest.mark.parametrize("descending", [False, True])
+def test_search_plotters_use_measurement_arrays(plotters, descending):
+    from rfmux.tuning import find_resonances_in_netanal
+    na_module_output = netanal_measurement()
+    trace = na_module_output["results"]
+    trace["frequencies"] = np.linspace(1e9, 1.001e9, 101)
+    trace["magnitude_db"] = -8 / (1 + ((np.arange(101) - 35) / 3)**2)
+    if descending:
+        trace["frequencies"] = trace["frequencies"][::-1]
+        trace["magnitude_db"] = trace["magnitude_db"][::-1]
+    search = find_resonances_in_netanal(na_module_output, min_Q=None, save=False)
+    assert len(search) == 1
+    plotters.netanal.plot_resonance_search(na_module_output)
+    np.testing.assert_array_equal(
+        plt.gcf().axes[0].lines[0].get_ydata(), trace["magnitude_db"])
+    plotters.netanal.plot_candidate_details(na_module_output)
+    line = plt.gcf().axes[0].lines[0]
+    assert np.min(line.get_ydata()) == np.min(trace["magnitude_db"])

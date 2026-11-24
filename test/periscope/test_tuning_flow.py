@@ -925,7 +925,7 @@ def _searched_panel(crs, catalog, qt_app):
 def _block_search(panel, module):
     """The search as the netanal block holds it -- what a file would carry."""
     return ResonanceSearch.from_dict(
-        panel._module_block(module)["results"]["resonance_search"])
+        panel._na_module_output(module)["results"]["resonance_search"])
 
 
 def test_removing_a_resonance_rejects_it_rather_than_deleting_it(board, qt_app):

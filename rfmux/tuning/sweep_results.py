@@ -1,6 +1,6 @@
 """Pack and read network analysis and multisweep results.
 
-Both measurements return ``{module_id: block}``. Each block records the
+Both measurements return ``{module_id: module_output}``. Each module output records the
 measurement type, module, DAC scale, call parameters, and results. A network
 analysis holds one trace; a multisweep holds ``results[step][direction][name]``.
 
@@ -11,6 +11,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+import numpy as np
+
+from ..core.transferfunctions import convert_roc_to_dbm
 from .multisweep_amplitudes import AmplitudeSchedule, _named
 
 __all__ = [
@@ -73,7 +76,7 @@ def _packed(
     measurement: str,
     dac_scale_dbm: float | None,
 ) -> dict:
-    """Wrap one module's measurement in ``{module_id: block}``.
+    """Wrap one module's measurement in ``{module_id: module_output}``.
 
     ``dac_scale_dbm`` is the measured DAC full-scale power, or None if
     unavailable. It converts the recorded amplitude fractions to power.
@@ -107,11 +110,11 @@ def pack_multisweep(
     requested_module: int | None = None,
     dac_scale_dbm: float | None = None,
 ) -> dict:
-    """Pack measured sweeps as ``{module_id: block}``.
+    """Pack measured sweeps as ``{module_id: ms_module_output}``.
 
     ``sweeps`` is ``{step: {direction: {name: entry}}}``, with steps numbered
-    from zero in acquisition order. It becomes the block's ``results``.
-    The block also holds ``schema_version``, ``measurement``, ``module``,
+    from zero in acquisition order. It becomes the module output's ``results``.
+    The module output also holds ``schema_version``, ``measurement``, ``module``,
     ``dac_scale_dbm``, and ``call_params``.
 
     ``catalog`` and ``amp_schedule`` are the resolved objects and are recorded
@@ -185,16 +188,26 @@ def pack_netanal(
     requested_module=None,
     dac_scale_dbm: float | None = None,
 ) -> dict:
-    """Pack one network-analysis trace as ``{module_id: block}``.
+    """Create ``{module_id: na_module_output}`` for one measured netanal.
 
-    The block stores the trace directly under ``results``. The trace contains
-    frequency, IQ counts, IQ volts, amplitude, power, and sweep direction.
-    There are no amplitude-step or direction dictionaries around it.
+    ``trace`` is a mapping of measurement arrays and probe settings. It is
+    copied into ``na_module_output["results"]`` without copying its arrays.
+    The result's ``magnitude_db`` is computed from ``iq_counts`` as received
+    power in dBm minus ``sweep_amplitude_dbm``. It is None if drive power is
+    missing or None. The input mapping is not modified.
 
-    ``module`` and ``module_id`` identify the measured module. The remaining
-    settings go into ``call_params``, including ``requested_module`` exactly
-    as supplied by the caller. ``dac_scale_dbm`` records the board's DAC
-    full-scale power, or None when unavailable.
+    ``module_id`` is the dictionary key, normally crs.module[module].index().
+    ``module`` is the measured module number. ``dac_scale_dbm`` is the DAC
+    full-scale output power in dBm, recorded as module metadata.
+
+    The remaining arguments populate ``call_params``: amp is the normalized
+    probe amplitude; fmin, fmax, and max_span are in Hz; npoints and nsamps
+    are the frequency-point and readout-sample counts, respectively;
+    max_chans is the simultaneous tone limit;
+    rotate_phase_to_0 is the phase-rotation flag; sweep_direction is "upward"
+    or "downward". requested_module records the original module argument
+    (a number, list, or None) under call_params["module"].
+    This function does not save a file.
     """
     call_params = {
         "amp": float(amp),
@@ -209,11 +222,17 @@ def pack_netanal(
         "module": requested_module,
     }
 
+    trace = dict(trace)
+    drive_dbm = trace.get("sweep_amplitude_dbm")
+    trace["magnitude_db"] = (
+        None if drive_dbm is None else
+        convert_roc_to_dbm(np.abs(trace["iq_counts"])) - drive_dbm
+    )
     return _packed(
         module_id,
         module,
         call_params,
-        dict(trace),
+        trace,
         measurement="netanal",
         dac_scale_dbm=dac_scale_dbm,
     )
@@ -238,10 +257,10 @@ def merge_modules(containers) -> dict:
 
 
 def _is_container(obj) -> bool:
-    """Return whether the input is a nonempty mapping of module result blocks.
+    """Return whether the input is a nonempty mapping of module outputs.
 
-    Each block must contain ``results`` and ``call_params``. A single module
-    block has ``results`` at the top level and is not a container.
+    Each module output must contain ``results`` and ``call_params``. A single module
+    output has ``results`` at the top level and is not a container.
     """
     return (
         isinstance(obj, Mapping)
@@ -270,7 +289,7 @@ def _refuse_container(
 
 
 def _refuse_netanal(obj) -> None:
-    """Reject a network-analysis block where multisweep results are required.
+    """Reject a network-analysis output where multisweep results are required.
 
     Both have a ``results`` field, but only multisweeps organize it by
     amplitude step, direction, and resonator name.

@@ -43,10 +43,11 @@ from .bias import (
 from .find_resonances import (
     ResonanceCandidate,
     ResonanceSearch,
+    load_resonance_search,
+    attach_resonance_search,
     find_resonances,
     find_resonances_in_netanal,
     find_sweeps_with_nearby_resonances,
-    magnitude_db,
 )
 from .fits import (
     FIT_PARAMS,
@@ -106,10 +107,11 @@ __all__ = [
     "hysteresis_separation",
     "ResonanceCandidate",
     "ResonanceSearch",
+    "load_resonance_search",
+    "attach_resonance_search",
     "find_resonances",
     "find_resonances_in_netanal",
     "find_sweeps_with_nearby_resonances",
-    "magnitude_db",
     "FIT_PARAMS",
     "MODELS",
     "FitFailed",

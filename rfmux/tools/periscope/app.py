@@ -72,7 +72,7 @@ from .session_startup_dialog import (
 from rfmux.mock import config as mc
 from rfmux.mock.helpers import apply_mock_config, merged, pulse_mode_kwargs
 from rfmux.tuning import store
-from rfmux.tuning.find_resonances import ResonanceSearch
+from rfmux.tuning.find_resonances import load_resonance_search
 from rfmux.core.hardware_map import warm_for_threads
 import asyncio
 import datetime
@@ -1254,7 +1254,7 @@ grid. This tab needs a selected bias step to display its curves.
 
         Args:
             container (dict): what take_netanal returned, as store.load read it
-                back: one output block per module, keyed by module identifier.
+                back: one output per module, keyed by module identifier.
         """
         try:
             # Allow loading without CRS in offline mode
@@ -1262,8 +1262,9 @@ grid. This tab needs a selected bias step to display its curves.
                 QtWidgets.QMessageBox.critical(self, "Error", "CRS object not available")
                 return
 
-            blocks = list(container.values())
-            file_modules = sorted({int(block['module']) for block in blocks})
+            na_module_outputs = list(container.values())
+            file_modules = sorted({
+                int(output['module']) for output in na_module_outputs})
             # A file taken elsewhere is shown, not adopted: neither it nor the
             # session's module is rewritten, and the panel stops offering to
             # measure from it.
@@ -1281,7 +1282,7 @@ grid. This tab needs a selected bias step to display its curves.
             panel = NetworkAnalysisPanel(self, file_modules[0], dac_scales_local,
                                          dark_mode=self.dark_mode, is_loaded_data=True)
             panel._hide_progress_bars()
-            panel.set_params(dict(blocks[0]['call_params']))
+            panel.set_params(dict(na_module_outputs[0]['call_params']))
             panel.netanal_container = container
 
             # Wrap panel in dock
@@ -1292,13 +1293,13 @@ grid. This tab needs a selected bias step to display its curves.
             self.netanal_windows[window_id] = {'window': panel, 'dock': dock, 'signals': window_signals}
             
             # Load data into panel
-            for block in blocks:
-                trace = block['results']
-                panel.update_data(block['module'], trace)
+            for na_module_output in na_module_outputs:
+                trace = na_module_output['results']
+                panel.update_data(na_module_output['module'], trace)
                 if 'resonance_search' in trace:
                     panel.draw_search(
-                        block['module'],
-                        ResonanceSearch.from_dict(trace['resonance_search']))
+                        na_module_output['module'],
+                        load_resonance_search(na_module_output))
 
             if foreign:
                 panel.mark_foreign_module(foreign[0])

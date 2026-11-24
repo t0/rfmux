@@ -79,10 +79,11 @@ import rfmux
 from rfmux.tuning import (
     AmplitudeSchedule, BiasReport, collect_amplitude_iterations_for,
     find_bias_amplitude, find_bias_frequency, find_bias_points,
-    find_resonances_in_netanal, load_bias_catalog, magnitude_db, store,
+    find_resonances_in_netanal, load_bias_catalog, store,
 )
 
 from rfmux.core.resonators import ResonatorCatalog
+from rfmux.core.transferfunctions import convert_volts_to_dbm
 
 # import example plotting helpers
 import sys
@@ -161,7 +162,7 @@ print(f"connected: {module_id}; channels cleared")
 The wide sweep locates dips. The mock band has about 5 kHz point spacing;
 a narrower multisweep will resolve each dip in the next step. Measurement
 results are keyed by module even when only one module was measured.
-`module_netanal["results"]` accesses that module's arrays, including raw `iq_counts`.
+`na_module_output["results"]` accesses that module's arrays, including raw `iq_counts`.
 
 ```python
 netanal = await crs.take_netanal(
@@ -169,11 +170,11 @@ netanal = await crs.take_netanal(
     npoints=NETANAL_POINTS, amp=PROBE_AMPLITUDE,
     nsamps=NSAMPS, max_chans=1023, save=True, label="netanal",
 )
-module_netanal = netanal[module_id]
-trace = module_netanal["results"]
+na_module_output = netanal[module_id]
+trace = na_module_output["results"]
 
 search = find_resonances_in_netanal(
-    module_netanal, min_dip_depth_db=1.0, min_Q=1e4, max_Q=1e7,
+    na_module_output, min_dip_depth_db=1.0, min_Q=1e4, max_Q=1e7,
     min_separation_hz=100e3, save=True,
 )
 print(search)
@@ -183,10 +184,10 @@ catalog = search.to_catalog(module=MODULE, amplitude=PROBE_AMPLITUDE)
 print(catalog)
 
 fig, ax = plt.subplots(figsize=(10, 3))
-ax.plot(search.frequencies_hz / 1e6, search.magnitude_db, lw=0.8)
+ax.plot(trace["frequencies"] / 1e6, trace["magnitude_db"], lw=0.8)
 for frequency in search.resonance_frequencies_hz:
     ax.axvline(frequency / 1e6, color="C1", alpha=0.6, lw=0.8)
-ax.set(xlabel="frequency [MHz]", ylabel="normalized magnitude [dB]",
+ax.set(xlabel="frequency [MHz]", ylabel="drive-referenced magnitude [dB]",
        title=f"Network analysis: {len(catalog)} accepted resonances")
 plt.tight_layout()
 plt.show()
@@ -338,7 +339,8 @@ for ax, (step, entries) in zip(axes.flat, iterations.items()):
     chosen = step == choice.iteration
     for direction, entry in entries.items():
         offset = (entry["frequencies"] - selected["original_center_frequency"]) / 1e3
-        ax.plot(offset, magnitude_db(entry["iq_volts"] / entry["sweep_amplitude"]),
+        ax.plot(offset, (convert_volts_to_dbm(np.abs(entry["iq_volts"]))
+                 - entry["sweep_amplitude_dbm"]),
                 ls="-" if direction == "upward" else "--", label=direction)
     ax.set_title(f"step {step}: amplitude {amplitude:g}"
                  f"{' — CHOSEN' if chosen else ''}\n{verdict}", fontsize=10)
@@ -353,7 +355,7 @@ for ax, (step, entries) in zip(axes.flat, iterations.items()):
 for ax in list(axes.flat)[len(iterations):]:
     ax.set_visible(False)
 fig.supxlabel("offset from sweep centre [kHz]")
-fig.supylabel("magnitude [dB, sweep-amplitude-normalized]")
+fig.supylabel("|S21| [dB, drive-referenced]")
 fig.suptitle(f"{name}: selecting amplitude and frequency")
 plt.show()
 ```
@@ -361,9 +363,9 @@ plt.show()
 Each panel is one measured amplitude, with both sweep directions. The green
 panel is the selected step; its dotted line marks the selected frequency.
 The search stops at the first detected bifurcation, so higher measured levels
-can be labelled **not checked**. Each trace is divided by its recorded sweep
-amplitude before conversion to dB, removing the commanded drive scaling while
-preserving changes in its measured baseline.
+can be labelled **not checked**. Each trace shows received power in dBm minus
+its recorded per-tone drive power in dBm. The resulting dB values account for
+the different drive powers while preserving changes in transmission.
 
 `find_bias_points()` performs those steps for every resonator and returns a
 `BiasReport` with a new catalog. This `BiasReport` is also saved into the
@@ -388,8 +390,8 @@ Note that you can run `find_bias_points` on multisweep data multiple times, usin
 different analysis parameters, to refine your results. You do not need to retake
 the measurement.
 
-The following panels show each resonator's selected sweep, normalized by its
-recorded sweep amplitude in dB, with shared axes. Zero frequency offset marks
+The following panels show each resonator's selected sweep as received power
+minus recorded per-tone drive power, in dB, with shared axes. Zero frequency offset marks
 its bias frequency.
 
 ```python
@@ -402,14 +404,15 @@ fig, axes = plt.subplots(
 for ax, finding in zip(axes.flat, bias_report.findings):
     entry = bias_report.catalog[finding.name].bias.bias_sweep
     offset = (entry["frequencies"] - finding.frequency_hz) / 1e3
-    ax.plot(offset, magnitude_db(entry["iq_volts"] / entry["sweep_amplitude"]), lw=1.2)
+    ax.plot(offset, (convert_volts_to_dbm(np.abs(entry["iq_volts"]))
+                 - entry["sweep_amplitude_dbm"]), lw=1.2)
     ax.axvline(0, color="black", ls=":", lw=1)
     ax.set_title(f"{finding.name}: amplitude {finding.amplitude:g}"
                  f"{' (flagged)' if finding.flagged_because else ''}", fontsize=10)
 for ax in list(axes.flat)[len(bias_report.findings):]:
     ax.set_visible(False)
 fig.supxlabel("offset from bias frequency [kHz]")
-fig.supylabel("magnitude [dB, sweep-amplitude-normalized]")
+fig.supylabel("|S21| [dB, drive-referenced]")
 fig.suptitle("Each resonator at its selected amplitude; dotted line = bias frequency")
 plt.show()
 ```
@@ -507,7 +510,7 @@ This makes it easy to reload a previous multisweep, extract its resonator
 catalog, and re-tune the array from this saved starting point.
 
 ```python
-for measurement in (module_netanal, module_initial, amplitude_sweeps[module_id]):
+for measurement in (na_module_output, module_initial, amplitude_sweeps[module_id]):
     print(store.saved_path(measurement))
 
 saved_sweeps = store.load(store.saved_path(amplitude_sweeps[module_id]))

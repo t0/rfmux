@@ -24,6 +24,42 @@ search = find_resonances_in_netanal(netanal[crs.module[1].index()])
 catalog = search.to_catalog(module=1, amplitude=0.004)
 ```
 
+Use `search.resonance_frequencies_hz` for a plain list of accepted frequencies
+in Hz. The saved search dictionary has the same key. `search.accepted` holds
+individual candidate measurements. Use `search.to_dict()` for plain Python
+values: `["candidates"]` and `["rejected"]` contain lists of dictionaries with
+frequency, depth, width, Q estimate, sample index, and rejection reason.
+Editing those dictionaries does not change the search.
+
+Plot `na_module_output["results"]["frequencies"]` against
+`na_module_output["results"]["magnitude_db"]`: the dB magnitude is received power
+minus per-tone drive power. The finder uses this array directly. Candidate
+indices refer to these measurement arrays, including downward sweeps. Search
+results contain no copies of the trace arrays. For direct array use, call
+`find_resonances(frequencies, magnitude_db)` with already converted dB values.
+
+Use `example_plotting_netanal.plot_netanal(na_module_output)` to plot the saved
+dB magnitude. For multisweep IQ arrays, use the converters in
+`rfmux.core.transferfunctions` and subtract the recorded drive power in dBm.
+
+Restore a saved search with `load_resonance_search(na_module_output)`. This also
+maps version-1 search indices to the measurement's frequency order. After
+manual edits, use `attach_resonance_search(na_module_output, search, save=True)`
+to update the saved measurement. Supply `frequencies=na_module_output["results"]["frequencies"]`
+when adding a new frequency with `search.accept(...)`.
+
+For an older measurement without `magnitude_db`, convert its saved calibration
+once before searching or plotting:
+
+```python
+from rfmux.core.transferfunctions import convert_roc_to_dbm
+trace = na_module_output["results"]
+trace["magnitude_db"] = (
+    convert_roc_to_dbm(abs(trace["iq_counts"])) - trace["sweep_amplitude_dbm"]
+)
+```
+
+
 The catalog gives each resonator a generated name (`BOTA`), a channel in
 frequency order and a frequency on the hardware tone grid.
 `numbered_names` gives `R0001…` instead, and a catalog can be built from a
@@ -244,7 +280,7 @@ It saves a `bias_catalog` file unless `save=False`.
 | --- | --- |
 | `fitting.fit_skewed_multisweep(...)` | `rfmux.tuning.fit_sweeps(block, models=("skewed",))` |
 | `fitting_nonlinear.fit_nonlinear_iq_multisweep(...)` | `rfmux.tuning.fit_sweeps(block, models=("nonlinear",))` |
-| `fitting.find_resonances(frequencies, iq, ...)` | `rfmux.tuning.find_resonances_in_netanal(netanal_block, ...)`, then `.to_catalog(module=..., amplitude=...)` |
+| `fitting.find_resonances(frequencies, iq, ...)` | `rfmux.tuning.find_resonances_in_netanal(na_module_output, ...)`, then `.to_catalog(module=..., amplitude=...)` |
 | `min_resonance_separation_hz` | `min_separation_hz` |
 | `fitting.identify_bifurcation(iq)` | `rfmux.tuning.bifurcated_by_derivative({"upward": entry})` |
 | `fitting_nonlinear.nonlinear_iq`, `get_y_nonlinear`, `fit_nonlinear_iq`, `BIFURCATION_A` | the same names in `rfmux.tuning.fits` |

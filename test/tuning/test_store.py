@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from rfmux import config
+from rfmux.core.transferfunctions import convert_roc_to_dbm
 from rfmux.tuning import store
 from rfmux.tuning.find_resonances import (
     ResonanceSearch,
@@ -65,6 +66,8 @@ def a_netanal_output(module=1, npoints=4, iq=None):
             "frequencies": frequencies,
             "iq_counts": iq,
             "iq_volts": iq * 1e-7,
+            "magnitude_db": convert_roc_to_dbm(np.abs(iq)) + 60.0,
+            "sweep_amplitude_dbm": -60.0,
             "sweep_amplitude": 1e-3,
             "sweep_direction": "upward",
         },
@@ -477,22 +480,22 @@ def a_searchable_netanal(module=2):
     return netanal
 
 
-def a_searchable_module_netanal(module=2):
+def a_searchable_na_module_output(module=2):
     """One module's searchable output — what the finder takes."""
     return a_searchable_netanal(module)[f"crs0042_rmod{module}"]
 
 
-def stored_search(module_netanal) -> ResonanceSearch:
+def stored_search(na_module_output) -> ResonanceSearch:
     """The search out of a netanal: an index and a from_dict, as a caller does it."""
     return ResonanceSearch.from_dict(
-        module_netanal["results"]["resonance_search"]
+        na_module_output["results"]["resonance_search"]
     )
 
 
 def test_find_resonances_saves_a_netanal_with_the_search_in_it(output_dir):
     """A netanal that has never been saved gets a file of its own, label and all."""
     search = find_resonances_in_netanal(
-        a_searchable_module_netanal(), save=True, label="cold"
+        a_searchable_na_module_output(), save=True, label="cold"
     )
 
     # A netanal file, not a find_resonances one: the search went into the
@@ -537,7 +540,7 @@ def test_searching_one_module_leaves_the_others_in_the_file(output_dir):
 
 def test_the_module_label_a_search_derives_never_names_a_file(output_dir):
     """It is for warnings. A file holding eight modules is not "module 2"."""
-    search = find_resonances_in_netanal(a_searchable_module_netanal(), save=True)
+    search = find_resonances_in_netanal(a_searchable_na_module_output(), save=True)
 
     assert search.label == "module 2"
     path = next(store.session_directory().glob("netanal_*.pkl"))

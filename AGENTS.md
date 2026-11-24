@@ -146,9 +146,9 @@ Without `register=True` the function is not attached to `CRS`: import it
 and call `await my_algorithm(crs, module=1, channels=[1,2])`.
 
 ### Results Data Structure
-Every driver returns the same container: `{module_id: block}`, one block per
-module, keyed by the board-and-module identifier `crs.module[m].index()`
-returns. A block carries `schema_version`, `measurement`, `module`,
+Every driver returns the same container: `{module_id: module_output}`, one output
+per module, keyed by the board-and-module identifier `crs.module[m].index()`
+returns. Each module output carries `schema_version`, `measurement`, `module`,
 `dac_scale_dbm`, `call_params` and `results`.
 
 A multisweep's `results` is `{step: {direction: {name: sweep}}}`: amplitude
@@ -166,20 +166,20 @@ frequency. Fit and Find Bias add the sweep's fits under `entry["fits"]`. Read it
 ```python
 from rfmux.tuning import collect_amplitude_iterations_for, find_iteration_matching_amplitude
 
-sweeps = collect_amplitude_iterations_for(block, "BOTA")   # {step: {direction: sweep}}
-at_bias, step = find_iteration_matching_amplitude(block, "BOTA")
+sweeps = collect_amplitude_iterations_for(ms_module_output, "BOTA")   # {step: {direction: sweep}}
+at_bias, step = find_iteration_matching_amplitude(ms_module_output, "BOTA")
 ```
 
 Resonators are named, and the array a sweep was taken from is in the file:
-`ResonatorCatalog.from_dict(block["call_params"]["catalog"])`. The schedule
-it walked is `AmplitudeSchedule.from_dict(block["call_params"]["amp_schedule"])`.
+`ResonatorCatalog.from_dict(ms_module_output["call_params"]["catalog"])`. The schedule
+it walked is `AmplitudeSchedule.from_dict(ms_module_output["call_params"]["amp_schedule"])`.
 A schedule can be in dBm (`units="dbm"`). For the normalized amplitudes, use
-`schedule.resolve_steps(catalog, block["dac_scale_dbm"])`. Each sweep also
+`schedule.resolve_steps(catalog, ms_module_output["dac_scale_dbm"])`. Each sweep also
 records `sweep_amplitude` (normalized) and `sweep_amplitude_dbm`.
 `take_netanal` and `multisweep` take `amp_units` (`"normalized"` or `"dbm"`,
 in any case) and convert dBm with the DAC scale they read at the start.
 
-An amplitude is a fraction of DAC full scale, and `block["dac_scale_dbm"]` is
+An amplitude is a fraction of DAC full scale, and `module_output["dac_scale_dbm"]` is
 what full scale was worth at the output on that module when the board was
 asked: the setting less `BALUN_LOSS_DB`. That pair states a drive as a power
 or a voltage, through
@@ -262,9 +262,9 @@ rfmux/
 ## Testing
 
 ```bash
-pytest --tier=quick                 # Edit loop: 2504 tests, ~6.5 min
-pytest --tier=portable              # No CRS, no GUI: 932 tests, ~13 s
-pytest --tier=full                  # All 2542 that run without a board, ~16 min
+pytest --tier=quick                 # Edit loop: 2514 tests, ~6.5 min
+pytest --tier=portable              # No CRS, no GUI: 942 tests, ~13 s
+pytest --tier=full                  # All 2552 that run without a board, ~16 min
 pytest --tier=acquisition           # MockCRS server + real UDP: 38 tests, ~9.5 min (inside full)
 pytest --tier=hardware --serial 0024  # 75 tests, needs a real CRS
 pytest test/pulse_capture/          # One subsystem

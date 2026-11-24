@@ -428,7 +428,8 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
 
     def _add_resonance(self, module: int, freq_hz: float):
         """Accept a resonance by hand: a dip the finder rejected, or a new one."""
-        self._edit_search(module, lambda search: search.accept(freq_hz))
+        self._edit_search(module, lambda search: search.accept(
+            freq_hz, frequencies=self.netanal_traces[module]["frequencies"]))
 
     def _remove_resonance(self, module: int, freq_hz: float):
         """Reject the nearest resonance by hand. It stays in the search."""
@@ -437,13 +438,11 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
     def _edit_search(self, module: int, edit) -> None:
         """Run one by-hand edit on a module's search, then redraw and re-save.
 
-        The search is the record, so an edit changes the netanal block and the
-        file that holds it is out of date by exactly that much -- the same move
-        Find Resonances makes, and only for a netanal that has a file.
+        Update the stored search and save if the measurement has a file.
         """
         search = self.resonance_searches.get(module)
-        block = self._module_block(module)
-        if module not in self.plots or search is None or block is None:
+        na_module_output = self._na_module_output(module)
+        if module not in self.plots or search is None or na_module_output is None:
             return
         try:
             edit(search)
@@ -454,7 +453,7 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
         # The search lives in the netanal, so the edit goes there before the
         # file is written; store's save overwrites the file the container
         # already knows it came from.
-        block["results"]["resonance_search"] = search.to_dict()
+        na_module_output["results"]["resonance_search"] = search.to_dict()
         self.draw_search(module, search)
         message = f"Module {module}: {len(search.candidates)} resonances"
         if store.saved_path(self.netanal_container):
@@ -534,8 +533,8 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
         if module is None:
             self._show_status("Select a module tab to search.", ok=False)
             return
-        block = self._module_block(module)
-        if block is None:
+        na_module_output = self._na_module_output(module)
+        if na_module_output is None:
             self._show_status(f"Module {module} has not been swept yet.", ok=False)
             return
 
@@ -546,7 +545,7 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
         signals.error.connect(self._on_search_error)
         # Held so the thread is not collected while it runs.
         self._find_res_task = FindResonancesTask(
-            module, block, self.find_resonances_settings.get_parameters(), signals)
+            module, na_module_output, self.find_resonances_settings.get_parameters(), signals)
         self._find_res_task.start()
 
     def _on_search_completed(self, module: int, search):
@@ -557,7 +556,7 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
         message = f"Module {module}: {found} resonances"
         if rejected:
             message += f", {rejected} rejected"
-        # The search went into the netanal block, so a file that exists is now
+        # The search went into the netanal output, so a file that exists is now
         # out of date by exactly this. Re-saving overwrites it; a panel that
         # has never been saved is left to the Save button.
         if store.saved_path(self.netanal_container):
@@ -667,11 +666,11 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
             f"module {self.module}, so it is shown but cannot be re-run.",
             ok=False)
 
-    def _module_block(self, module: int) -> Optional[dict]:
+    def _na_module_output(self, module: int) -> Optional[dict]:
         """One module's output out of the container, as the finder wants it."""
-        for block in self.netanal_container.values():
-            if isinstance(block, dict) and block.get('module') == module:
-                return block
+        for na_module_output in self.netanal_container.values():
+            if isinstance(na_module_output, dict) and na_module_output.get('module') == module:
+                return na_module_output
         return None
 
     def _show_status(self, message: str, *, ok: bool = True) -> None:
@@ -803,9 +802,9 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
         The live board's is the fallback, which is what a sweep still arriving
         has.
         """
-        block = self._module_block(module)
-        if block is not None and block.get('dac_scale_dbm') is not None:
-            return block['dac_scale_dbm']
+        na_module_output = self._na_module_output(module)
+        if na_module_output is not None and na_module_output.get('dac_scale_dbm') is not None:
+            return na_module_output['dac_scale_dbm']
         return self.dac_scales.get(module)
 
     def _magnitude(self, module: int, iq: np.ndarray) -> np.ndarray:
@@ -834,7 +833,7 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
     def complete_analysis(self, module: int, container: dict):
         """Take a module's finished measurement, and say when they are all in."""
         # A union keyed by module identifier: each module's task returns a
-        # container of its own, and a re-measured module replaces its block.
+        # container of its own; replace the output for a re-measured module.
         self.netanal_container.update(container)
         self._update_plot_titles(module)
         if module in self.progress_bars:

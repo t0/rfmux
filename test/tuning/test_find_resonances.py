@@ -47,7 +47,7 @@ def a_sweep(
         magnitude += lorentzian_dip(frequencies, fr, q, depth)
     if noise:
         magnitude += np.random.default_rng(seed).normal(0, noise, npoints)
-    return frequencies, magnitude
+    return frequencies, 20 * np.log10(magnitude)
 
 
 def matched(found_hz, expected_hz, tolerance_hz=50e3):
@@ -82,17 +82,15 @@ def test_survives_noise():
     assert matched(found.resonance_frequencies_hz, truth) == len(truth)
 
 
-def test_complex_and_magnitude_input_agree():
-    """|S21| is taken either way, so I/Q and a bare magnitude are one input."""
-    frequencies, magnitude = a_sweep()
-    iq = magnitude * np.exp(1j * 2 * np.pi * frequencies * 1e-8)  # cable delay
-
-    from_magnitude = find_resonances(frequencies, magnitude)
-    from_iq = find_resonances(frequencies, iq)
-
-    assert np.array_equal(
-        from_magnitude.resonance_frequencies_hz, from_iq.resonance_frequencies_hz
-    )
+def test_reference_offset_does_not_change_detection():
+    frequencies, magnitude_db = a_sweep()
+    reference = find_resonances(frequencies, magnitude_db)
+    shifted = find_resonances(frequencies, magnitude_db - 42.0)
+    assert shifted.resonance_frequencies_hz == reference.resonance_frequencies_hz
+    assert [c.width_hz for c in shifted.candidates] == pytest.approx(
+        [c.width_hz for c in reference.candidates])
+    assert [c.depth_db for c in shifted.candidates] == pytest.approx(
+        [c.depth_db for c in reference.candidates])
 
 
 def test_shallow_dips_need_a_lower_threshold():
@@ -289,10 +287,10 @@ def test_inverted_q_limits_raise():
         find_resonances(frequencies, magnitude, min_Q=1e7, max_Q=1e4)
 
 
-def test_all_zero_response_raises():
+def test_nonfinite_db_response_raises():
     frequencies, _ = a_sweep()
-    with pytest.raises(ValueError, match="zero everywhere"):
-        find_resonances(frequencies, np.zeros(len(frequencies)))
+    with pytest.raises(ValueError, match="finite real dB"):
+        find_resonances(frequencies, np.full(len(frequencies), -np.inf))
 
 
 # ─── the collision cut, run again on multisweep data ──────────────────────────
@@ -460,10 +458,10 @@ def test_a_missing_iq_key_says_what_the_sweep_holds():
 # ─── netanal wrapper ──────────────────────────────────────────────────────────
 
 
-def a_module_netanal(module=1, sweep_direction="upward", **kwargs):
+def a_na_module_output(module=1, sweep_direction="upward", **kwargs):
     """One module's netanal output, packed the way take_netanal packs it."""
     frequencies, magnitude = a_sweep(**kwargs)
-    iq = magnitude.astype(complex)
+    iq = (10 ** (magnitude / 20)).astype(complex)
     fmin, fmax = frequencies[0], frequencies[-1]
     if sweep_direction == "downward":
         frequencies, iq = frequencies[::-1], iq[::-1]
@@ -473,6 +471,7 @@ def a_module_netanal(module=1, sweep_direction="upward", **kwargs):
             "iq_counts": iq,
             "iq_volts": iq * 1e-7,
             "sweep_amplitude": 0.001,
+            "sweep_amplitude_dbm": -60.0,
             "sweep_direction": sweep_direction,
         },
         module_id=f"crs0000_rmod{module}",
@@ -492,25 +491,25 @@ def a_module_netanal(module=1, sweep_direction="upward", **kwargs):
 
 def a_netanal(module=1, **kwargs):
     """The container take_netanal returns, for one module."""
-    return {f"crs0000_rmod{module}": a_module_netanal(module, **kwargs)}
+    return {f"crs0000_rmod{module}": a_na_module_output(module, **kwargs)}
 
 
 def test_wrapper_unpacks_one_modules_netanal():
     truth = TRUTH
     found = find_resonances_in_netanal(
-        a_module_netanal(resonances=truth), min_Q=1e4, max_Q=1e6
+        a_na_module_output(resonances=truth), min_Q=1e4, max_Q=1e6
     )
 
     assert matched(found.resonance_frequencies_hz, truth) == len(truth)
 
 
 def test_wrapper_matches_calling_the_search_directly():
-    module_netanal = a_module_netanal()
-    trace = module_netanal["results"]
-    direct = find_resonances(trace["frequencies"], trace["iq_counts"])
+    na_module_output = a_na_module_output()
+    trace = na_module_output["results"]
+    direct = find_resonances(trace["frequencies"], trace["magnitude_db"])
 
     assert np.array_equal(
-        find_resonances_in_netanal(module_netanal).resonance_frequencies_hz,
+        find_resonances_in_netanal(na_module_output).resonance_frequencies_hz,
         direct.resonance_frequencies_hz,
     )
 
@@ -520,7 +519,7 @@ def test_wrapper_searches_a_downward_netanal():
     reads a trace in ascending order, so the wrapper flips it."""
     truth = TRUTH
     found = find_resonances_in_netanal(
-        a_module_netanal(resonances=truth, sweep_direction="downward"),
+        a_na_module_output(resonances=truth, sweep_direction="downward"),
         min_Q=1e4,
         max_Q=1e6,
     )
@@ -528,27 +527,20 @@ def test_wrapper_searches_a_downward_netanal():
     assert matched(found.resonance_frequencies_hz, truth) == len(truth)
 
 
-def test_a_downward_search_carries_the_grid_it_searched():
-    """candidate.index indexes search.frequencies_hz, which is ascending — not
-    the descending array sitting beside it in the netanal."""
-    module_netanal = a_module_netanal(sweep_direction="downward")
-    measured = module_netanal["results"]["frequencies"]
-
-    found = find_resonances_in_netanal(module_netanal)
-
-    assert np.array_equal(found.frequencies_hz, measured[::-1])
+def test_downward_candidate_indices_refer_to_measurement():
+    na_module_output = a_na_module_output(sweep_direction="downward")
+    measured = na_module_output["results"]["frequencies"]
+    found = find_resonances_in_netanal(na_module_output)
     for candidate in found.candidates:
-        assert found.frequencies_hz[candidate.index] == pytest.approx(
-            candidate.frequency_hz
-        )
+        assert measured[candidate.index] == candidate.frequency_hz
 
 
 def test_a_downward_netanal_finds_what_the_upward_one_does():
     """The flip is the only difference the direction makes to the search."""
     truth = TRUTH
-    up = find_resonances_in_netanal(a_module_netanal(resonances=truth))
+    up = find_resonances_in_netanal(a_na_module_output(resonances=truth))
     down = find_resonances_in_netanal(
-        a_module_netanal(resonances=truth, sweep_direction="downward")
+        a_na_module_output(resonances=truth, sweep_direction="downward")
     )
 
     assert down.resonance_frequencies_hz == pytest.approx(
@@ -569,25 +561,25 @@ def test_wrapper_refuses_the_whole_netanal_and_names_the_modules():
 
 def test_the_search_is_labelled_by_its_module_unless_you_name_it():
     """A warning from a loop over eight modules has to say which one."""
-    assert find_resonances_in_netanal(a_module_netanal(2)).label == "module 2"
+    assert find_resonances_in_netanal(a_na_module_output(2)).label == "module 2"
     assert find_resonances_in_netanal(
-        a_module_netanal(2), label="cold"
+        a_na_module_output(2), label="cold"
     ).label == "cold"
 
 
 def test_wrapper_says_what_it_looked_for():
     with pytest.raises(TypeError, match="Expected one module's netanal"):
-        find_resonances_in_netanal([a_module_netanal()])
+        find_resonances_in_netanal([a_na_module_output()])
 
 
 def test_wrapper_refuses_a_sweep():
     """A sweep's output walks to the same depth and means something else."""
-    module_netanal = (
+    na_module_output = (
         a_multisweep({"R0001": a_section()}) | {"measurement": "multisweep"}
     )
 
     with pytest.raises(TypeError, match="not a netanal"):
-        find_resonances_in_netanal(module_netanal)
+        find_resonances_in_netanal(na_module_output)
 
 
 def test_wrapper_refuses_an_output_that_does_not_say_what_it_is():
@@ -599,28 +591,27 @@ def test_wrapper_refuses_an_output_that_does_not_say_what_it_is():
 # ─── the search left in the netanal ───────────────────────────────────────────
 
 
-def stored_search(module_netanal) -> ResonanceSearch:
+def stored_search(na_module_output) -> ResonanceSearch:
     """The search out of a netanal: an index and a from_dict, as a caller does it."""
     return ResonanceSearch.from_dict(
-        module_netanal["results"]["resonance_search"]
+        na_module_output["results"]["resonance_search"]
     )
 
 
 def test_the_search_goes_into_the_netanal_beside_the_trace():
-    module_netanal = a_module_netanal()
-    found = find_resonances_in_netanal(module_netanal, save=False)
+    na_module_output = a_na_module_output()
+    found = find_resonances_in_netanal(na_module_output, save=False)
 
-    trace = module_netanal["results"]
+    trace = na_module_output["results"]
     # As builtins and ndarrays, the way everything else in a file is: this goes
     # into a pickle, and a pickled class records its own import path.
     assert isinstance(trace["resonance_search"], dict)
     # And the measurement is still there beside it.
     assert "iq_counts" in trace
 
-    restored = stored_search(module_netanal)
+    restored = stored_search(na_module_output)
     assert restored.candidates == found.candidates
     assert restored.rejected == found.rejected
-    assert np.array_equal(restored.magnitude_db, found.magnitude_db)
 
 
 def test_a_search_lands_only_in_the_module_that_was_searched():
@@ -634,19 +625,19 @@ def test_a_search_lands_only_in_the_module_that_was_searched():
 
 def test_searching_again_replaces_the_search_that_was_there():
     """One trace, one search — not a pile of them keyed by nothing."""
-    module_netanal = a_module_netanal(resonances=TRUTH)
-    find_resonances_in_netanal(module_netanal, min_dip_depth_db=1.0, save=False)
+    na_module_output = a_na_module_output(resonances=TRUTH)
+    find_resonances_in_netanal(na_module_output, min_dip_depth_db=1.0, save=False)
     shallow = find_resonances_in_netanal(
-        module_netanal, min_dip_depth_db=0.01, save=False
+        na_module_output, min_dip_depth_db=0.01, save=False
     )
 
-    stored = stored_search(module_netanal)
+    stored = stored_search(na_module_output)
     assert stored.settings["min_dip_depth_db"] == 0.01
     assert stored.candidates == shallow.candidates
 
 
 def test_an_unsearched_netanal_simply_has_no_search_in_it():
-    assert "resonance_search" not in a_module_netanal()["results"]
+    assert "resonance_search" not in a_na_module_output()["results"]
 
 
 # ─── editing a search by hand ─────────────────────────────────────────────────
@@ -717,7 +708,7 @@ def test_accepting_somewhere_new_records_the_frequency_and_nothing_else():
     goes in as asked for, with nothing claimed about a resonance there."""
     found = find_resonances(*a_sweep(), min_Q=1e4, max_Q=1e6)
 
-    added = found.accept(1.05e9 + 137.0)
+    added = found.accept(1.05e9 + 137.0, frequencies=a_sweep()[0])
 
     assert added.accepted
     assert added.frequency_hz == 1.05e9 + 137.0     # exactly, unrounded
@@ -731,11 +722,11 @@ def test_an_accepted_candidate_still_indexes_the_trace():
     frequency between two samples gets the nearest one."""
     found = find_resonances(*a_sweep(), min_Q=1e4, max_Q=1e6)
 
-    added = found.accept(1.05e9 + 137.0)
+    added = found.accept(1.05e9 + 137.0, frequencies=a_sweep()[0])
 
-    assert added.frequency_hz != found.frequencies_hz[added.index]
+    assert added.frequency_hz != a_sweep()[0][added.index]
     assert added.index == int(np.argmin(
-        np.abs(found.frequencies_hz - added.frequency_hz)))
+        np.abs(a_sweep()[0] - added.frequency_hz)))
 
 
 def test_a_resonance_can_be_accepted_where_there_is_no_dip_at_all():
@@ -745,7 +736,7 @@ def test_a_resonance_can_be_accepted_where_there_is_no_dip_at_all():
     found = find_resonances(frequencies, magnitude, min_Q=1e4, max_Q=1e6)
     assert found.candidates == []
 
-    added = found.accept(1.05e9)
+    added = found.accept(1.05e9, frequencies=a_sweep()[0])
 
     assert [c.frequency_hz for c in found.candidates] == [1.05e9]
     assert np.isnan(added.depth_db)
@@ -756,8 +747,8 @@ def test_accepted_candidates_stay_in_frequency_order():
     channels off it."""
     found = find_resonances(*a_sweep(), min_Q=1e4, max_Q=1e6)
 
-    found.accept(1.01e9)
-    found.accept(1.07e9)
+    found.accept(1.01e9, frequencies=a_sweep()[0])
+    found.accept(1.07e9, frequencies=a_sweep()[0])
 
     frequencies = [c.frequency_hz for c in found.candidates]
     assert frequencies == sorted(frequencies)
@@ -772,7 +763,7 @@ def test_a_hand_edited_search_round_trips_through_builtins():
     """
     found = find_resonances(*a_sweep(), min_Q=1e4, max_Q=1e6)
     found.reject(TRUTH[0])
-    found.accept(1.05e9)
+    found.accept(1.05e9, frequencies=a_sweep()[0])
 
     restored = ResonanceSearch.from_dict(found.to_dict())
 
@@ -809,7 +800,7 @@ def test_result_seeds_a_catalog():
 
 
 def test_netanal_search_seeds_a_catalog_with_its_recorded_provenance():
-    netanal = a_module_netanal(module=2)
+    netanal = a_na_module_output(module=2)
     find_resonances_in_netanal(netanal, min_Q=1e4)
 
     catalog = stored_search(netanal).to_catalog()
@@ -819,7 +810,7 @@ def test_netanal_search_seeds_a_catalog_with_its_recorded_provenance():
 
 
 def test_explicit_catalog_provenance_overrides_the_searches_record():
-    found = find_resonances_in_netanal(a_module_netanal(module=2), min_Q=1e4)
+    found = find_resonances_in_netanal(a_na_module_output(module=2), min_Q=1e4)
 
     catalog = found.to_catalog(module=3, amplitude=0.01)
 
@@ -867,8 +858,6 @@ def test_a_search_survives_a_round_trip_through_builtins():
     assert restored.label == found.label
     assert restored.candidates == found.candidates
     assert restored.rejected == found.rejected
-    assert np.array_equal(restored.frequencies_hz, found.frequencies_hz)
-    assert np.array_equal(restored.magnitude_db, found.magnitude_db)
     assert restored.module == 2
     assert restored.amplitude == 0.001
 
@@ -890,3 +879,85 @@ def test_a_search_from_another_version_is_refused():
 
     with pytest.raises(ValueError, match="schema_version"):
         ResonanceSearch.from_dict(d)
+
+
+def test_search_serializes_frequency_list_without_trace_arrays():
+    frequencies, magnitude_db = a_sweep()
+    search = find_resonances(frequencies, magnitude_db)
+    record = search.to_dict()
+    assert isinstance(search.resonance_frequencies_hz, list)
+    assert record["resonance_frequencies_hz"] == search.resonance_frequencies_hz
+    assert "frequencies_hz" not in record
+    assert "magnitude_db" not in record
+    search.reject(search.resonance_frequencies_hz[0])
+    assert search.to_dict()["resonance_frequencies_hz"] == search.resonance_frequencies_hz
+    assert len(search.resonance_frequencies_hz) == 3
+
+
+def test_netanal_search_uses_stored_db_values():
+    na_module_output = a_na_module_output()
+    na_module_output["results"]["magnitude_db"] = np.zeros(100_000)
+    assert len(find_resonances_in_netanal(na_module_output, save=False)) == 0
+
+
+def test_version_one_indices_are_mapped_to_downward_measurement():
+    frequencies, magnitude_db = a_sweep()
+    search = find_resonances(frequencies, magnitude_db)
+    record = search.to_dict() | {
+        "schema_version": 1, "frequencies_hz": frequencies,
+        "magnitude_db": magnitude_db,
+    }
+    restored = ResonanceSearch.from_dict(record, frequencies=frequencies[::-1])
+    for candidate in restored.candidates:
+        assert frequencies[::-1][candidate.index] == candidate.frequency_hz
+
+
+def test_attach_and_load_keep_manual_edits():
+    from rfmux.tuning import attach_resonance_search, load_resonance_search
+    na_module_output = a_na_module_output()
+    search = find_resonances_in_netanal(na_module_output, save=False)
+    search.reject(search.resonance_frequencies_hz[0])
+    attach_resonance_search(na_module_output, search, save=False)
+    assert load_resonance_search(na_module_output).candidates == search.candidates
+
+
+def test_dictionary_contains_independent_candidate_records():
+    search = find_resonances(*a_sweep())
+    search.reject(search.resonance_frequencies_hz[0], reason="manual check")
+    result = search.to_dict()
+    assert len(result["candidates"]) == 3
+    assert [c["rejected_because"] for c in result["rejected"]] == ["manual check"]
+    assert set(result["candidates"][0]) == {
+        "frequency_hz", "index", "depth_db", "width_hz", "q_estimate",
+        "rejected_because",
+    }
+    result["candidates"][0]["frequency_hz"] = 0
+    result["rejected"][0]["rejected_because"] = "changed"
+    assert all(f > 0 for f in search.resonance_frequencies_hz)
+    assert search.rejected[0].rejected_because == "manual check"
+
+
+def test_empty_search_dictionary_has_empty_lists():
+    result = find_resonances(*a_sweep(resonances=())).to_dict()
+    assert result["candidates"] == []
+    assert result["rejected"] == []
+    assert result["resonance_frequencies_hz"] == []
+
+
+def test_notebook_display_includes_width_and_escaped_rejections():
+    search = find_resonances(*a_sweep(), label="<module>")
+    search.reject(search.resonance_frequencies_hz[0], reason="<check>")
+    display = search._repr_html_()
+    assert "width (Hz)" in display
+    assert "3 accepted, 1 rejected" in display
+    assert "&lt;module&gt;" in display
+    assert "&lt;check&gt;" in display
+
+
+def test_downward_rejected_indices_refer_to_measurement():
+    na_module_output = a_na_module_output(sweep_direction="downward")
+    search = find_resonances_in_netanal(
+        na_module_output, min_separation_hz=30e6, save=False)
+    assert search.rejected
+    for candidate in search.rejected:
+        assert na_module_output["results"]["frequencies"][candidate.index] == candidate.frequency_hz

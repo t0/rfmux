@@ -741,19 +741,13 @@ class FindResonancesSignals(QObject):
 
 
 class FindResonancesTask(QtCore.QThread):
-    """Runs the resonance finder off the GUI thread.
+    """Run the resonance finder without blocking GUI updates."""
 
-    Milliseconds on a netanal-sized trace -- 25 ms over 20,000 points of the
-    simulator -- so this is not about speed. It is so a search reports through
-    the same signals as every other measurement, and so a threshold that finds
-    far more candidates than the operator meant cannot hold the window.
-    """
-
-    def __init__(self, module: int, module_netanal: dict, params: dict,
+    def __init__(self, module: int, na_module_output: dict, params: dict,
                  signals: FindResonancesSignals):
         super().__init__()
         self.module = module
-        self.module_netanal = module_netanal
+        self.na_module_output = na_module_output
         self.params = params
         self.signals = signals
 
@@ -762,7 +756,7 @@ class FindResonancesTask(QtCore.QThread):
             # save=False: the panel writes through store when it is ready to,
             # so the driver's autosave cannot put a second copy elsewhere.
             search = find_resonances_in_netanal(
-                self.module_netanal, save=False, **self.params)
+                self.na_module_output, save=False, **self.params)
         except Exception as e:
             traceback.print_exc(file=sys.stderr)
             self.signals.error.emit(self.module, f"{type(e).__name__}: {e}")

@@ -135,6 +135,7 @@ class TestPacking:
             "frequencies",
             "iq_counts",
             "iq_volts",
+            "magnitude_db",
             "sweep_amplitude",
             "sweep_amplitude_dbm",
             "sweep_direction",
@@ -411,5 +412,15 @@ class TestDownward(TestTheDriver):
 
         search = find_resonances_in_netanal(module_netanal, save=False)
 
-        assert np.array_equal(search.frequencies_hz, frequencies[::-1])
-        assert np.all(np.diff(search.frequencies_hz) > 0)
+        for candidate in search.candidates:
+            assert frequencies[candidate.index] == candidate.frequency_hz
+
+
+@pytest.mark.portable
+def test_netanal_magnitude_is_received_power_relative_to_drive():
+    from rfmux.core.transferfunctions import convert_roc_to_dbm
+    trace = a_netanal(dac_scale_dbm=-0.5)["crs0000_rmod1"]["results"]
+    np.testing.assert_allclose(
+        trace["magnitude_db"],
+        convert_roc_to_dbm(np.abs(trace["iq_counts"])) - trace["sweep_amplitude_dbm"],
+    )

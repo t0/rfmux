@@ -1,7 +1,7 @@
 """Measure a wideband complex S21 trace by assigning NCOs and channel tones.
 
-Returns ``{module_id: block}``, with the trace in ``block["results"]`` and
-measurement settings in ``block["call_params"]``.
+Returns ``{module_id: na_module_output}``, with the trace in ``na_module_output["results"]`` and
+measurement settings in ``na_module_output["call_params"]``.
 """
 
 import warnings
@@ -53,31 +53,37 @@ async def take_netanal(
         fmax: upper frequency limit, Hz.
         nsamps: samples averaged per measurement.
         npoints: total frequency points.
-        max_chans: maximum tones per comb iteration.
+        max_chans: maximum number of tones measured simultaneously.
+            Must not exceed the board's available channel count.
         max_span: maximum bandwidth per NCO setting, Hz.
         rotate_phase_to_0: rotate the trace so the first point in the sweep
             direction has zero phase.
         sweep_direction: ``"upward"`` or ``"downward"``; one per call.
-        amp_units: ``"normalized"`` or ``"dbm"``. The case of the letters
-            is not important, so ``crs.UNITS.DBM`` is correct. The macro
-            converts a dBm amplitude with the DAC scale that the board gives
-            at the start. The result records the normalized amplitude and its
-            power.
+        amp_units: units of amp: "normalized" (default) or "dbm",
+            case-insensitive. A dBm value is converted using the module's DAC
+            full-scale power read at acquisition start.
         module: one module or a list within one analog bank (1–4 or 5–8).
             Multiple modules are measured concurrently.
         progress_callback: called with ``(module, percent)``.
         data_callback: called with ``(module, partial)`` during acquisition;
             partial data holds ``frequencies`` and ``iq_counts``.
-        save: save one file when the measurement completes. None uses
-            ``store.autosave_enabled()``.
+        save: True writes one file after all requested modules complete;
+            False skips writing. None uses store.autosave_enabled().
         label: label appended to the filename when saving.
 
     Returns:
-        dict: ``{module_id: block}``, keyed by ``crs.module[m].index()``.
-        ``block["results"]`` holds ``frequencies`` (Hz), complex ``iq_counts``
-        and ``iq_volts``, ``sweep_amplitude``, ``sweep_amplitude_dbm``, and
-        ``sweep_direction``.
-        Use :func:`rfmux.tuning.find_resonances_in_netanal` to search for dips.
+        dict: ``{module_id: na_module_output}``, keyed by
+            ``crs.module[m].index()``.
+        ``na_module_output["results"]`` holds ``frequencies`` (Hz), complex
+        ``iq_counts`` and ``iq_volts``, drive-referenced ``magnitude_db``,
+        ``sweep_amplitude`` (fraction of DAC full scale),
+        ``sweep_amplitude_dbm`` (per-tone output power), and
+            ``sweep_direction``.
+        ``magnitude_db`` is received power in dBm minus sweep_amplitude_dbm;
+        it is None if drive power is unavailable. It has the same sample
+        order as frequencies and IQ. Use
+            :func:`rfmux.tuning.find_resonances_in_netanal` to search for
+            dips.
     """
     sweep_direction = resolve_direction(sweep_direction)
 

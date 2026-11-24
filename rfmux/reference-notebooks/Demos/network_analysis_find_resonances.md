@@ -22,7 +22,7 @@ analysis, or “netanal”) and a search for resonance dips. It ends with a
 | Task | API |
 |---|---|
 | Measure a network analysis | `crs.take_netanal()` |
-| Search frequency and IQ arrays | `rfmux.tuning.find_resonances()` |
+| Search frequency and dB magnitude arrays | `rfmux.tuning.find_resonances()` |
 | Search one module’s netanal and store the result | `rfmux.tuning.find_resonances_in_netanal()` |
 | Manage the catalog | `rfmux.core.resonators` |
 
@@ -132,8 +132,8 @@ netanal = await crs.take_netanal(
 
 # Select one module, then access its trace (the results dictionary).
 module_id = crs.module[MODULE].index()
-module_netanal_outputs = netanal[module_id]
-netanal_results = module_netanal_outputs["results"]
+na_module_output = netanal[module_id]
+netanal_results = na_module_output["results"]
 
 
 print(f"{len(netanal_results["frequencies"]):,} points, "
@@ -154,6 +154,7 @@ netanal[module_id]                  # e.g. "crs0042_rmod1"
         frequencies                # Hz
         iq_counts                  # complex readout counts
         iq_volts                   # complex volts at the board input
+        magnitude_db               # received power minus per-tone drive power
         sweep_amplitude            # normalized amplitude per tone
         sweep_amplitude_dbm        # per-tone drive power, or None
         sweep_direction            # "upward" or "downward"
@@ -161,7 +162,7 @@ netanal[module_id]                  # e.g. "crs0042_rmod1"
     file_metadata                  # added when saved
 ```
 
-`module_netanal_outputs["results"]` is the trace dictionary. There are no
+`na_module_output["results"]` is the trace dictionary. There are no
 iteration, direction, or resonator keys between `results` and the arrays.
 Derive phase from `np.angle(iq_counts)`; it is not stored separately. Select a module before accessing the trace or calling the
 finder.
@@ -171,22 +172,19 @@ defaults to `"upward"`. A downward netanal visits the same points and comes back
 descending — the order it measured them in — so `frequencies[0]` is the top of
 the band. One direction per call: `find_resonances_in_netanal()` reads either,
 and to compare the two you call `take_netanal()` twice and keep both results.
-The search stores frequencies in ascending order; candidate indices refer to
-`resonance_search.frequencies_hz` and `magnitude_db`, including for a downward
-sweep.
+Candidate indices refer to the original netanal arrays, including for a downward
+sweep. Trace arrays are not repeated in the search result.
 
 Below we plot the measured magnitude and phase across the band.
 These cells show the plotting steps
 directly; reusable versions are in `example_plotting_netanal.py`.
 
 ```python
-from rfmux.core.transferfunctions import convert_roc_to_dbm, convert_dacunits_to_dbm
-
 fig, (magnitude_panel, phase_panel) = plt.subplots(
     2, 1, figsize=(11, 6), sharex=True
 )
 
-magnitude_db = convert_roc_to_dbm(np.abs(netanal_results['iq_counts'])) - netanal_results['sweep_amplitude_dbm']
+magnitude_db = netanal_results['magnitude_db']
 magnitude_panel.plot(netanal_results['frequencies'] / 1e6, magnitude_db, lw=0.6)
 magnitude_panel.set_ylabel("|S21| [dB, drive-referenced]")
 
@@ -202,7 +200,7 @@ plt.show()
 
 ## 3. Find the resonances
 
-The finder converts magnitude to dB, inverts the dips, and uses
+The finder reads the netanal dB magnitude, inverts the dips, and uses
 `scipy.signal.find_peaks` to locate them.
 
 - `min_dip_depth_db` sets the minimum prominence relative to the local baseline.
@@ -217,7 +215,7 @@ The finder converts magnitude to dB, inverts the dips, and uses
 from rfmux.tuning import find_resonances_in_netanal
 
 resonance_search = find_resonances_in_netanal(
-    module_netanal_outputs,
+    na_module_output,
     min_dip_depth_db=1.0,
     min_Q=1e4,
     max_Q=1e7,
@@ -226,25 +224,43 @@ resonance_search = find_resonances_in_netanal(
 ```
 
 The call also stores a plain search dictionary at
-`module_netanal_outputs["results"]["resonance_search"]`.
+`na_module_output["results"]["resonance_search"]`.
 With autosave enabled, it also updates the measurement file.
 
 
 
 
 The search contains accepted candidates, rejected candidates and their reasons,
-the processed trace, and the settings used. Mark the results on that trace:
+and the settings used. The accepted frequencies are a plain list:
+
+```python
+resonance_search.resonance_frequencies_hz
+# The same key is available in the saved dictionary:
+netanal_results["resonance_search"]["resonance_frequencies_hz"]
+```
+
+Inspect candidate statistics with `resonance_search.accepted`, or use
+`to_dict()` for plain Python dictionaries and lists:
+
+```python
+search_results = resonance_search.to_dict()
+search_results["candidates"]  # accepted candidate dictionaries
+search_results["rejected"]   # rejected candidate dictionaries, with reasons
+widths_hz = [candidate["width_hz"] for candidate in search_results["candidates"]]
+```
+
+Mark the results on the netanal trace:
 
 
 ```python
 # the trace the finder actually saw, and just the frequencies it accepted
-searched_magnitude_db = resonance_search.magnitude_db
-resonance_frequencies_hz = resonance_search.resonance_frequencies_hz
+searched_magnitude_db = netanal_results["magnitude_db"]
+resonance_frequencies_hz = np.asarray(resonance_search.resonance_frequencies_hz)
 
 candidate_indices = [c.index for c in resonance_search.candidates]
 
 plt.figure(figsize=(11, 4))
-plt.plot(resonance_search.frequencies_hz / 1e6, searched_magnitude_db,
+plt.plot(netanal_results["frequencies"] / 1e6, searched_magnitude_db,
          lw=0.6, zorder=1)
 plt.scatter(resonance_frequencies_hz / 1e6,
             searched_magnitude_db[candidate_indices],
@@ -255,7 +271,7 @@ for index, candidate in enumerate(resonance_search.rejected):
     # Rejection reasons are useful when something was actually removed.
     print(f"Rejected {candidate.frequency_hz/1e6:.4f} MHz: {candidate.rejected_because}")
 plt.xlabel("frequency [MHz]")
-plt.ylabel("|S21| [dB, normalized]")
+plt.ylabel("|S21| [dB, drive-referenced]")
 plt.title(f"{len(resonance_search)} accepted, {len(resonance_search.rejected)} rejected")
 plt.legend()
 plt.tight_layout()
@@ -271,10 +287,11 @@ This is a useful first check when the number of resonances is unexpected.
 ```python
 from rfmux.tuning.find_resonances import ResonanceSearch
 
-def plot_candidate_details(search: ResonanceSearch, ncols: int = 5,
+def plot_candidate_details(na_module_output, search: ResonanceSearch, ncols: int = 5,
                            span_widths: float = 4.0) -> None:
     """One panel per candidate, with the measured depth and width drawn on."""
-    point_spacing_hz = float(np.mean(np.diff(search.frequencies_hz)))
+    trace = na_module_output["results"]
+    point_spacing_hz = float(np.mean(np.abs(np.diff(trace["frequencies"]))))
     shown_candidates = search.candidates
     if not shown_candidates:
         print("No accepted candidates. Inspect the overview and search settings.")
@@ -295,16 +312,16 @@ def plot_candidate_details(search: ResonanceSearch, ncols: int = 5,
         )
         lo_index = max(candidate.index - half_window, 0)
         hi_index = min(candidate.index + half_window + 1,
-                       len(search.frequencies_hz))
+                       len(trace["frequencies"]))
         offset_khz = (
-            search.frequencies_hz[lo_index:hi_index] - candidate.frequency_hz
+            trace["frequencies"][lo_index:hi_index] - candidate.frequency_hz
         ) / 1e3
-        panel.plot(offset_khz, search.magnitude_db[lo_index:hi_index],
+        panel.plot(offset_khz, trace["magnitude_db"][lo_index:hi_index],
                    ".-", ms=4, lw=0.8)
 
         # Depth and width as the finder measured them. The width bar is drawn
         # centred; find_peaks' two crossings are usually a little asymmetric.
-        dip_bottom_db = search.magnitude_db[candidate.index]
+        dip_bottom_db = trace["magnitude_db"][candidate.index]
         panel.vlines(0.0, dip_bottom_db, dip_bottom_db + candidate.depth_db,
                      color="red", lw=1.5)
         panel.hlines(dip_bottom_db + candidate.depth_db / 2,
@@ -319,13 +336,13 @@ def plot_candidate_details(search: ResonanceSearch, ncols: int = 5,
         panel.tick_params(labelsize=7)
 
     fig.supxlabel("offset from the candidate [kHz]", fontsize=9)
-    fig.supylabel("|S21| [dB, normalized]", fontsize=9)
+    fig.supylabel("|S21| [dB, drive-referenced]", fontsize=9)
     fig.suptitle(f"{len(shown_candidates)} candidates")
     fig.tight_layout()
     plt.show()
 
 
-plot_candidate_details(resonance_search)
+plot_candidate_details(na_module_output, resonance_search)
 ```
 
 Look for several samples across each dip. Real arrays may also show shallow
@@ -356,19 +373,20 @@ coarse_netanal = await crs.take_netanal(
 )
 coarse_trace = coarse_netanal[crs.module[MODULE].index()]["results"]
 coarse_search = find_resonances(
-    coarse_trace["frequencies"], coarse_trace["iq_counts"],
+    coarse_trace["frequencies"], coarse_trace["magnitude_db"],
     min_dip_depth_db=1.0, min_Q=1e4, max_Q=1e7,
 )
 
 # Use the existing fine search; both searches used identical thresholds.
-searches = [("coarse", coarse_search), ("fine", resonance_search)]
+searches = [("coarse", coarse_search, coarse_trace),
+            ("fine", resonance_search, netanal_results)]
 closeups = resonance_search.candidates[:2]
 fig, axes = plt.subplots(1, 1 + len(closeups),
                          figsize=(4 * (1 + len(closeups)), 3.8),
                          constrained_layout=True, squeeze=False)
 count_panel = axes[0, 0]
-bars = count_panel.bar([label for label, search in searches],
-                       [len(search) for label, search in searches],
+bars = count_panel.bar([label for label, search, trace in searches],
+                       [len(search) for label, search, trace in searches],
                        color=["tab:orange", "tab:blue"])
 count_panel.bar_label(bars, padding=3)
 count_panel.set_ylim(0, max(1, len(coarse_search), len(resonance_search)) * 1.2)
@@ -377,17 +395,17 @@ count_panel.set_title("Same thresholds, different sampling")
 
 for panel, candidate in zip(axes[0, 1:], closeups):
     # A 200 kHz window includes nearby coarse samples as well as the fine dip.
-    for (label, search), colour in zip(searches, ["tab:orange", "tab:blue"]):
-        offset_khz = (search.frequencies_hz - candidate.frequency_hz) / 1e3
+    for (label, search, trace), colour in zip(searches, ["tab:orange", "tab:blue"]):
+        offset_khz = (trace["frequencies"] - candidate.frequency_hz) / 1e3
         nearby = np.abs(offset_khz) <= 200
-        spacing_khz = np.mean(np.diff(search.frequencies_hz)) / 1e3
-        panel.plot(offset_khz[nearby], search.magnitude_db[nearby], ".-",
+        spacing_khz = np.mean(np.diff(trace["frequencies"])) / 1e3
+        panel.plot(offset_khz[nearby], trace["magnitude_db"][nearby], ".-",
                    color=colour, lw=0.8, ms=5,
                    label=f"{label}: {spacing_khz:.1f} kHz spacing")
     panel.axvline(0, color="0.7", lw=0.7)
     panel.set_title(f"{candidate.frequency_hz/1e6:.3f} MHz")
     panel.set_xlabel("offset from candidate [kHz]")
-    panel.set_ylabel("|S21| [dB, normalized]")
+    panel.set_ylabel("|S21| [dB, drive-referenced]")
     panel.legend(fontsize=8)
 plt.show()
 ```
@@ -410,14 +428,14 @@ deleting it; `accept()` brings a rejected one back exactly as the finder
 measured it. So the search stays the whole record of what is there and what was
 decided about it, and either edit undoes the other.
 
-`accept()` at a frequency the finder had no candidate for adds one anyway. That
+`accept(..., frequencies=netanal_results["frequencies"])` at a frequency the finder had no candidate for adds one anyway. That
 is how an arbitrary point joins the array: it is a place you want a tone, not a
 dip anything measured, so `depth_db`, `width_hz` and `q_estimate` are `nan` and
 only the frequency means anything.
 
-An edit changes the object, not the file. Write the search back into the netanal
-and save it: the block knows the file it came from, so `store.save` overwrites
-that one rather than leaving a copy beside it.
+An edit changes the object, not the saved snapshot. Attach the edited search
+to the netanal and save it with `attach_resonance_search`. To restore a saved
+search, use `load_resonance_search(na_module_output)`.
 
 ```python
 dropped = resonance_search.reject(resonance_search.candidates[0].frequency_hz)
@@ -427,15 +445,15 @@ print(f"{len(resonance_search)} accepted, {len(resonance_search.rejected)} rejec
 restored = resonance_search.accept(dropped.frequency_hz)
 print(f"back as the finder measured it: {restored.depth_db == dropped.depth_db}")
 
-by_hand = resonance_search.accept(0.6055e9)   # an arbitrary point, no dip needed
+by_hand = resonance_search.accept(
+    0.6055e9, frequencies=netanal_results["frequencies"])
 print(f"added {by_hand.frequency_hz / 1e6:.6f} MHz, depth {by_hand.depth_db}")
 
-# It would be swept like any other, so put the array back as the finder left it
-# before the rest of this notebook uses it.
+# Remove the example frequency before creating the catalog.
 resonance_search.reject(by_hand.frequency_hz, reason="added for the example")
 
-netanal_results["resonance_search"] = resonance_search.to_dict()
-store.save(module_netanal_outputs, "netanal")
+from rfmux.tuning import attach_resonance_search
+attach_resonance_search(na_module_output, resonance_search, save=True)
 ```
 
 ## 4. Build a resonator catalog
@@ -448,13 +466,13 @@ bias finding refine these initial operating points.
 
 ```python
 catalog = resonance_search.to_catalog(
-    module=module_netanal_outputs["module"],
+    module=na_module_output["module"],
     amplitude=netanal_results["sweep_amplitude"],
 )
 print(catalog)
 
 # The file contains the measurement and, when autosaved, its resonance search.
-print(f"Measurement file: {store.saved_path(module_netanal_outputs)}")
+print(f"Measurement file: {store.saved_path(na_module_output)}")
 ```
 
 The catalog is ready for multisweeps, fitting, and bias finding. Continue with

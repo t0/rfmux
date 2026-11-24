@@ -16,6 +16,7 @@ from rfmux.tuning.fits import (
     fit_sweeps,
     fit_sweeps_at_bias_amplitude,
     gain_corrected_iq,
+    guess_p0_nonlinear,
     nonlinear_iq,
     nonlinear_model_iq,
     remove_gain,
@@ -300,7 +301,7 @@ def test_the_single_trace_fitters_raise_rather_than_returning_a_sentinel():
 
 def test_a_dead_channel_has_no_gain_to_divide_out():
     frequencies = np.linspace(FR, FR + 1e3, 101)
-    with pytest.raises(FitFailed, match="zero at both ends"):
+    with pytest.raises(FitFailed, match="endpoint gain is too small"):
         remove_gain(frequencies, np.zeros(101, dtype=complex))
 
 
@@ -559,7 +560,7 @@ def test_something_that_is_not_a_sweep_result_says_so():
 
 
 def test_a_bare_string_of_models_is_refused_rather_than_read_as_characters():
-    with pytest.raises(TypeError, match="not a single string"):
+    with pytest.raises(TypeError, match="models must be a sequence"):
         fit_sweeps(a_multisweep(), models="skewed")
 
 
@@ -701,3 +702,52 @@ def test_fitting_saves_the_sweeps_over_the_file_they_came_from(tmp_path):
         assert all(np.isfinite(errors[q]) for q in ("Qc", "Qi"))
     finally:
         store.set_output_directory(None)
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_malformed_refit_replaces_stored_success(model):
+    entry = a_sweep()
+    fit_section(entry, models=(model,))
+    assert entry["fits"][model]["failed_because"] is None
+    entry["frequencies"] = None
+
+    report = fit_sweeps(a_multisweep({"R0001": entry}), models=(model,), save=False)
+
+    stored = entry["fits"][model]
+    assert stored["failed_because"] == report["fits"][0]["failed_because"]
+    assert stored["failed_because"] is not None
+    assert stored["center" if model == "circle" else "params"] is None
+
+
+def test_model_exception_preserves_other_model_outcomes(monkeypatch):
+    from rfmux.tuning import fits
+
+    def fail(*args, **kwargs):
+        raise ValueError("invalid model input")
+
+    entry = a_sweep()
+    monkeypatch.setitem(fits._FITTERS, "nonlinear", fail)
+    report = fit_sweeps(a_multisweep({"R0001": entry}), save=False)
+
+    assert entry["fits"]["skewed"]["failed_because"] is None
+    assert entry["fits"]["circle"]["failed_because"] is None
+    assert entry["fits"]["nonlinear"]["params"] is None
+    for row in report["fits"]:
+        assert row["failed_because"] == entry["fits"][row["model"]]["failed_because"]
+
+
+def test_nonlinear_q_guess_uses_crossings_adjacent_to_dip():
+    frequencies = 1e9 + np.arange(-4, 5) * 1e4
+    iq = np.array([1, 1, 1, .6, .5, .6, 1, 1, 1], dtype=complex)
+    assert guess_p0_nonlinear(frequencies, iq)[1] == pytest.approx(25000)
+
+
+def test_nonlinear_q_guess_defaults_when_one_crossing_is_missing():
+    frequencies = 1e9 + np.arange(5) * 1e4
+    iq = np.array([.5, .6, 1, 1, 1], dtype=complex)
+    assert guess_p0_nonlinear(frequencies, iq)[1] == 1e4
+
+
+def test_gain_cancellation_reports_small_estimate_not_zero_endpoints():
+    with pytest.raises(FitFailed, match="endpoint gain is too small"):
+        remove_gain(np.arange(4), np.array([1, 1, -1, -1], dtype=complex))

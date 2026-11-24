@@ -444,7 +444,7 @@ def find_resonances(
     if not np.all(np.diff(frequencies) > 0):
         raise ValueError(
             f"{who}frequencies must be strictly increasing. Sort the sweep "
-            f"first (np.argsort) — a peak finder reads the trace in order."
+            f"first (np.argsort)."
         )
     if min_dip_depth_db <= 0:
         raise ValueError(f"{who}min_dip_depth_db={min_dip_depth_db}: must be positive.")
@@ -804,7 +804,7 @@ def find_sweeps_with_nearby_resonances(
     except (TypeError, KeyError):
         raise TypeError(
             "Expected one module's multisweep output (with 'results' and "
-            "'call_params'), not one of its parts."
+            "'call_params')."
         ) from None
 
     flagged_names: list[str] = []

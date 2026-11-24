@@ -1,12 +1,13 @@
-"""Fit skewed, nonlinear, and circle models to measured resonator sweeps.
+"""Fit skewed, nonlinear, and circle models to measured resonator sections.
 
 :func:`fit_sweeps` takes one module's multisweep result, writes results under
-each entry's ``fits[model]``, and returns a report dictionary. Use the model
-readers below to reconstruct curves from the stored parameters.
+each section's ``fits[model]``, and returns a report dictionary. A section is
+one channel's pass over frequencies at one amplitude. Use the model readers
+below to reconstruct curves from the stored parameters.
 
 The nonlinear model and fitter are adapted from citkid
 (https://github.com/loganfoote/citkid), Apache License 2.0. This version omits
-Numba and cable delay, and estimates gain from the sweep's frequency extrema.
+Numba and cable delay, and estimates gain from the section's frequency extrema.
 """
 
 from __future__ import annotations
@@ -93,7 +94,7 @@ def _quiet_optimizer():
 
 
 def fit_sweeps(
-    ms_module_output,
+    ms_module_output: Mapping,
     *,
     models: Sequence[str] = MODELS,
     names=None,
@@ -110,7 +111,7 @@ def fit_sweeps(
     save=None,
     label=None,
 ) -> dict:
-    """Fit selected sweeps in one module and write results into each entry.
+    """Fit selected sections in one module and write results into each section.
 
     Results go under ``entry["fits"][model]`` with ``failed_because`` (None
     on success). Skewed and nonlinear fits store parameters and errors; circle
@@ -130,36 +131,36 @@ def fit_sweeps(
         approx_Qr: initial Qr estimate for the skewed fit.
         normalize: divide by the last trace point before the skewed fit.
             :func:`skewed_model_magnitude` returns this normalized scale.
-        fr_limit_hz: skewed-fit frequency bound around the sweep centre.
-            None uses 37.5% of the sweep span.
+        fr_limit_hz: skewed-fit frequency bound around the section centre.
+            None uses 37.5% of the section span.
         fit_nonlinearity: fit ``a``; False constrains it near zero.
         n_extrema_points: points at each frequency end used to estimate gain.
         max_residual: maximum acceptable nonlinear-fit residual.
         max_workers: worker threads; None uses ``min(4, cpu_count)``.
-        progress_callback: called as ``(completed, total)`` as sweep results
+        progress_callback: called as ``(completed, total)`` as section results
             are collected in input order.
-        save: save the fitted sweeps to their existing file, or create one.
+        save: save the fitted multisweep to its existing file, or create one.
             None uses ``store.autosave_enabled()``.
         label: filename label for a first save; existing filenames are kept.
 
     Returns:
         dict: ``schema_version`` (1), ``fits`` and ``settings``. Each fit row
         contains ``name``, ``model``, ``iteration``, ``direction`` and
-        ``failed_because`` (None on success). Parameters stay in the sweeps.
+        ``failed_because`` (None on success). Parameters stay in the sections.
         The report uses builtin values and can be saved directly.
 
     Raises:
         TypeError: input is a whole container or a network-analysis result.
         KeyError: the module result is missing required fields.
-        ValueError: unknown model or a filter that selects no sweeps.
+        ValueError: unknown model or a filter that selects no sections.
     """
-    sections = _select(
+    sections = _select_sections(
         ms_module_output,
         names=names,
         iterations=iterations,
         directions=directions,
     )
-    report = _fit(
+    report = _fit_sections(
         sections,
         module=ms_module_output.get("module"),
         models=models,
@@ -177,7 +178,7 @@ def fit_sweeps(
 
 
 def fit_sweeps_at_bias_amplitude(
-    ms_module_output,
+    ms_module_output: Mapping,
     *,
     amplitude: float | None = None,
     names=None,
@@ -199,14 +200,16 @@ def fit_sweeps_at_bias_amplitude(
             bias amplitude in the recorded catalog.
         names: resonator names to fit, or None for all.
         directions: sweep directions to fit, or None for all.
-        save: save the fitted sweeps, as in :func:`fit_sweeps`.
+        save: save the fitted multisweep, as in :func:`fit_sweeps`.
         label: filename label for a first save.
         **settings: model and fitter settings, as in :func:`fit_sweeps`.
 
     Returns:
         dict: outcomes and settings, as returned by :func:`fit_sweeps`.
     """
-    sections = _select(ms_module_output, names=names, directions=directions)
+    sections = _select_sections(
+        ms_module_output, names=names, directions=directions
+    )
     wanted = {s["name"] for s in sections}
     at_bias = {
         name: _iteration_matching_amplitude(ms_module_output, name, amplitude)
@@ -217,10 +220,12 @@ def fit_sweeps_at_bias_amplitude(
     ]
     if not sections:
         raise ValueError(
-            f"Nothing to fit: no sweep of {sorted(wanted)[:4]} at its bias "
+            f"Nothing to fit: no section of {sorted(wanted)[:4]} at its bias "
             f"amplitude survived directions={directions!r}."
         )
-    report = _fit(sections, module=ms_module_output.get("module"), **settings)
+    report = _fit_sections(
+        sections, module=ms_module_output.get("module"), **settings
+    )
     store.maybe_save(ms_module_output, "multisweep", save=save, label=label)
     return report
 
@@ -236,10 +241,12 @@ def fit_section(
     n_extrema_points: int = 5,
     max_residual: float = 0.1,
 ) -> dict:
-    """Fit one sweep entry, in place, and return its ``fits`` subdict.
+    """Fit one section in place and return its ``fits`` dictionary.
+
+    Record model failures independently so other requested models still run.
 
     Args:
-        entry: one sweep, as ``multisweep`` returns it: ``frequencies`` and
+        entry: one section, as ``multisweep`` returns it: ``frequencies`` and
             ``iq_counts`` are what get fitted.
         models: which models to run, from :data:`MODELS`.
         approx_Qr, normalize, fr_limit_hz, fit_nonlinearity, n_extrema_points,
@@ -261,23 +268,28 @@ def fit_section(
             k for k in ("frequencies", "iq_counts") if entry.get(k) is None
         ]
         raise ValueError(
-            f"This sweep entry has no {' or '.join(missing)}, so there is "
+            f"This section has no {' or '.join(missing)}, so there is "
             f"nothing to fit. Its keys are {sorted(entry)}."
         )
 
+    frequencies = np.asarray(frequencies, dtype=float)
+    iq_counts = np.asarray(iq_counts)
     fits = entry.setdefault("fits", {})
     for model in models:
-        fits[model] = _FITTERS[model](
-            np.asarray(frequencies, dtype=float),
-            np.asarray(iq_counts),
-            sweep_direction=entry.get("sweep_direction"),
-            approx_Qr=approx_Qr,
-            normalize=normalize,
-            fr_limit_hz=fr_limit_hz,
-            fit_nonlinearity=fit_nonlinearity,
-            n_extrema_points=n_extrema_points,
-            max_residual=max_residual,
-        )
+        try:
+            fits[model] = _FITTERS[model](
+                frequencies,
+                iq_counts,
+                sweep_direction=entry.get("sweep_direction"),
+                approx_Qr=approx_Qr,
+                normalize=normalize,
+                fr_limit_hz=fr_limit_hz,
+                fit_nonlinearity=fit_nonlinearity,
+                n_extrema_points=n_extrema_points,
+                max_residual=max_residual,
+            )
+        except Exception as exc:
+            fits[model] = _failed_fit(model, exc)
     return fits
 
 
@@ -295,7 +307,7 @@ def skewed_model_magnitude(entry: Mapping) -> np.ndarray:
     """
     fit = (entry.get("fits") or {}).get("skewed")
     if fit is None:
-        raise ValueError("This sweep has no skewed fit. Run fit_sweeps first.")
+        raise ValueError("This section has no skewed fit. Run fit_sweeps first.")
     params = fit["params"]
     if params is None:
         raise ValueError(
@@ -321,7 +333,7 @@ def nonlinear_model_iq(entry: Mapping) -> np.ndarray:
     """
     fit = (entry.get("fits") or {}).get("nonlinear")
     if fit is None:
-        raise ValueError("This sweep has no nonlinear fit. Run fit_sweeps first.")
+        raise ValueError("This section has no nonlinear fit. Run fit_sweeps first.")
     params = fit["params"]
     if params is None:
         raise ValueError(
@@ -346,7 +358,7 @@ def gain_corrected_iq(entry: Mapping) -> np.ndarray:
     gain = (fit or {}).get("gain")
     if gain is None:
         raise ValueError(
-            "This sweep has no nonlinear-fit gain estimate. Run "
+            "This section has no nonlinear-fit gain estimate. Run "
             "fit_sweeps(..., models=('nonlinear',)) on it first."
         )
     return np.asarray(entry["iq_counts"]) / gain
@@ -361,21 +373,21 @@ def centered_iq(entry: Mapping) -> np.ndarray:
     fit = (entry.get("fits") or {}).get("circle")
     if not fit or fit.get("center") is None:
         raise ValueError(
-            "This sweep has no circle fit. Run "
+            "This section has no circle fit. Run "
             "fit_sweeps(..., models=('circle',)) on it first."
         )
     return np.asarray(entry["iq_counts"]) - fit["center"]
 
 
 def collect_fit_params(
-    ms_module_output,
+    ms_module_output: Mapping,
     model: str,
     *,
     names=None,
     iterations=None,
     directions=None,
 ) -> list[dict]:
-    """Collect one model's parameters, one row per sweep.
+    """Collect one model's parameters, one row per section.
 
     For example::
 
@@ -395,7 +407,7 @@ def collect_fit_params(
 
     Returns:
         list[dict]: ``name``, ``iteration``, ``direction``, ``amplitude``,
-        ``params``, ``errors`` and ``failed_because``, in the order the sweeps
+        ``params``, ``errors`` and ``failed_because``, in the order the sections
         were measured. ``params`` and ``errors`` are the entry's own dicts, not
         copies.
     """
@@ -407,7 +419,7 @@ def collect_fit_params(
                "the entry, or use centered_iq()." if model == "circle" else "")
         )
 
-    sections = _select(
+    sections = _select_sections(
         ms_module_output, names=names, iterations=iterations,
         directions=directions, allow_empty=True,
     )
@@ -433,8 +445,8 @@ def collect_fit_params(
 # ─── Selecting what to fit ────────────────────────────────────────────────────
 
 
-def _walk(ms_module_output):
-    """Yield sweep dictionaries with their coordinates and original entry."""
+def _iter_sections(ms_module_output: Mapping):
+    """Yield section dictionaries with their coordinates and original entry."""
     _refuse_container(ms_module_output)
     _refuse_netanal(ms_module_output)
     for iteration, by_direction in ms_module_output["results"].items():
@@ -456,14 +468,14 @@ def _as_filter(wanted, what: str) -> set | None:
         return {wanted}
     if not isinstance(wanted, (Sequence, set, frozenset)):
         raise TypeError(
-            f"{what} must be a single value or an iterable of them, got "
+            f"{what} must be a single value, sequence, or set; got "
             f"{type(wanted).__name__}."
         )
     return set(wanted)
 
 
 def _filter_names(names, available: set[str]) -> set[str]:
-    """Select names, rejecting any absent from the sweeps."""
+    """Select names, rejecting any absent from the sections."""
     wanted = _as_filter(names, "names")
     if wanted is None:
         return set(available)
@@ -472,20 +484,20 @@ def _filter_names(names, available: set[str]) -> set[str]:
         listed = sorted(available)[:4]
         more = " …" if len(available) > 4 else ""
         raise ValueError(
-            f"names {unknown} were not swept. The names in play are "
+            f"names {unknown} were not swept. Available resonators: "
             f"{listed}{more}."
         )
     return wanted
 
 
-def _select(
-    ms_module_output, *, names=None, iterations=None, directions=None,
+def _select_sections(
+    ms_module_output: Mapping, *, names=None, iterations=None, directions=None,
     allow_empty: bool = False,
 ) -> list[dict]:
-    """Select sweeps in stored order, optionally allowing no matches."""
-    sections = list(_walk(ms_module_output))
+    """Select sections in stored order, optionally allowing no matches."""
+    sections = list(_iter_sections(ms_module_output))
     if not sections and not allow_empty:
-        raise ValueError("There are no sweeps in this result to fit.")
+        raise ValueError("There are no sections in this result to fit.")
 
     keep_names = _filter_names(names, {s["name"] for s in sections})
     keep_iterations = _as_filter(iterations, "iterations")
@@ -502,20 +514,18 @@ def _select(
         raise ValueError(
             f"Nothing to fit: names={names!r}, iterations={iterations!r}, "
             f"directions={directions!r} selected none of the "
-            f"{len(sections)} sweeps in this result. It has iterations "
+            f"{len(sections)} sections in this result. It has iterations "
             f"{sorted({s['iteration'] for s in sections})} and directions "
             f"{sorted({s['direction'] for s in sections})}."
         )
     return selected
 
 
-def _resolve_models(models) -> tuple[str, ...]:
+def _resolve_models(models: Sequence[str]) -> tuple[str, ...]:
     """Validate model names and return a tuple."""
     if isinstance(models, str):
         raise TypeError(
-            f"models={models!r}: pass a sequence, not a single string — "
-            f"({models!r},) for one model, {MODELS} for all of them. (A bare "
-            f"string would read as a sequence of characters.)"
+            f"models must be a sequence: use ({models!r},) for one model."
         )
     resolved = tuple(models)
     if not resolved:
@@ -532,7 +542,7 @@ def _resolve_models(models) -> tuple[str, ...]:
 # ─── Running the fits ─────────────────────────────────────────────────────────
 
 
-def _fit(
+def _fit_sections(
     sections: list[dict],
     *,
     module: int | None = None,
@@ -546,13 +556,9 @@ def _fit(
     max_workers: int | None = None,
     progress_callback=None,
 ) -> dict:
-    """Fit selected sweeps and collect outcomes in stored order.
-
-    Each worker runs all models for one sweep. Record the module once in the
-    report settings.
-    """
+    """Fit sections and collect outcomes in stored order."""
     models = _resolve_models(models)
-    settings = {
+    fit_options = {
         "models": models,
         "approx_Qr": approx_Qr,
         "normalize": normalize,
@@ -561,14 +567,17 @@ def _fit(
         "n_extrema_points": n_extrema_points,
         "max_residual": max_residual,
     }
-    per_section = dict(settings)
-    del per_section["models"]
-
-    # Record the module without passing it to the single-sweep fitter.
-    settings["module"] = module
 
     def fit_one(section: dict) -> dict:
-        return fit_section(section["entry"], models=models, **per_section)
+        entry = section["entry"]
+        try:
+            return fit_section(entry, **fit_options)
+        except Exception as exc:
+            # Invalid section data must replace any results from an earlier run.
+            fits = entry.setdefault("fits", {}) if isinstance(entry, dict) else {}
+            for model in models:
+                fits[model] = _failed_fit(model, exc)
+            return fits
 
     if max_workers is None:
         max_workers = min(4, os.cpu_count() or 1)
@@ -578,18 +587,13 @@ def _fit(
     with _quiet_optimizer(), ThreadPoolExecutor(
         max_workers=max(1, max_workers)
     ) as executor:
-        # Preserve sweep order in the report and progress callbacks.
+        # Preserve section order in the report and progress callbacks.
         submitted = [executor.submit(fit_one, s) for s in sections]
 
         for completed, (section, future) in enumerate(
             zip(sections, submitted), start=1
         ):
-            try:
-                result = future.result()
-                reasons = {m: result[m]["failed_because"] for m in models}
-            except Exception as exc:
-                # Record malformed sweeps in the report and continue.
-                reasons = {m: f"{type(exc).__name__}: {exc}" for m in models}
+            result = future.result()
 
             fits.extend(
                 dict(
@@ -597,14 +601,28 @@ def _fit(
                     model=model,
                     iteration=section["iteration"],
                     direction=section["direction"],
-                    failed_because=reasons[model],
+                    failed_because=result[model]["failed_because"],
                 )
                 for model in models
             )
             if progress_callback is not None:
                 progress_callback(completed, total)
 
-    return {"schema_version": 1, "fits": fits, "settings": plain(settings)}
+    return {
+        "schema_version": 1,
+        "fits": fits,
+        "settings": plain({**fit_options, "module": module}),
+    }
+
+
+def _failed_fit(model: str, exc: Exception) -> dict:
+    reason = f"{type(exc).__name__}: {exc}"
+    if model == "circle":
+        return {"center": None, "radius": None, "failed_because": reason}
+    result = {"params": None, "errors": None, "failed_because": reason}
+    if model == "nonlinear":
+        result.update(gain=None, residual=float("inf"))
+    return result
 
 
 def _skewed_fit(frequencies, iq_counts, *, approx_Qr, normalize, fr_limit_hz, **_):
@@ -751,7 +769,7 @@ def fit_skewed(
             comes out near 1.
         fr_limit_hz (float | None): Bound ``fr`` to within this much of the
             trace's middle frequency. None uses 37.5% of the span to limit fits
-            to the central part of the sweep.
+            to the central part of the section.
 
     Returns:
         tuple[dict, dict]: ``(params, errors)``.
@@ -783,13 +801,13 @@ def fit_skewed(
     if normalize:
         if abs(s21[-1]) < 1e-15:
             raise FitFailed(
-                "the last sweep point is zero, so the trace cannot be "
+                "the last section point is zero, so the trace cannot be "
                 "normalized to it"
             )
         s21 = s21 / s21[-1]
     magnitude = np.abs(s21)
 
-    # Centre the frequency bound on the sweep's middle sample.
+    # Centre the frequency bound on the section's middle sample.
     middle = frequencies[frequencies.size // 2]
     if fr_limit_hz is None:
         fr_limit_hz = abs(frequencies[-1] - frequencies[0]) * 0.375
@@ -797,7 +815,7 @@ def fit_skewed(
     fr_high = min(frequencies.max(), middle + fr_limit_hz)
     if not fr_high > fr_low:
         raise FitFailed(
-            f"fr_limit_hz={fr_limit_hz:g} leaves no room to fit fr in around "
+            f"fr_limit_hz={fr_limit_hz:g} gives empty frequency bounds around "
             f"{middle * 1e-6:.3f} MHz"
         )
 
@@ -818,9 +836,9 @@ def fit_skewed(
             s21_skewed, frequencies, magnitude, p0=initial, bounds=bounds, maxfev=5000
         )
     except (RuntimeError, ValueError) as exc:
-        raise FitFailed(f"the optimizer gave up: {exc}") from None
+        raise FitFailed(f"Optimization failed: {exc}") from None
     except Exception as exc:  # linalg failures inside curve_fit, mostly
-        raise FitFailed(f"the fit failed unexpectedly: {exc}") from None
+        raise FitFailed(f"Fit failed: {exc}") from None
 
     if not np.all(np.isfinite(fitted)):
         raise FitFailed("the fit returned non-finite parameters")
@@ -837,7 +855,7 @@ def fit_skewed(
     if not (Qcre > 1e-9 and Qr > 1e-9 and Qc >= Qr):
         raise FitFailed(
             f"the fit converged on an unphysical resonator: Qc={Qc:.4g} is "
-            f"below Qr={Qr:.4g}, which would radiate more than it stores"
+            f"below Qr={Qr:.4g}, which implies negative internal loss"
         )
 
     with np.errstate(divide="ignore"):
@@ -881,14 +899,9 @@ def _resolve_sweep_direction(frequencies, sweep_direction: str | None) -> str:
 
 def nonlinear_iq(f, fr, Qr, amp, phi, a, i0, q0, *,
                  sweep_direction: str | None = None):
-    r"""Transmission through a nonlinear resonator.
+    """Transmission through a nonlinear resonator::
 
-    .. code-block:: text
-
-                        /                           (j phi)   \
-            (i0+j*q0) * |1 -        Qr             e^           |
-                        |     --------------  X  ------------   |
-                         \     Qc * cos(phi)       (1+ 2jy)    /
+        S21 = (i0 + 1j*q0) * (1 - amp*exp(1j*phi) / (cos(phi)*(1 + 2j*y)))
 
     where ``y`` is the detuning from the power-shifted resonance and ``yg`` the
     generator's detuning from the low-power resonance ``fr``, related by
@@ -988,7 +1001,7 @@ def get_y_nonlinear(yg, a, *, sweep_direction: str = "upward"):
 
 
 def remove_gain(frequencies, iq, *, n_extrema_points: int = 5):
-    """Divide out the readout gain, estimated from the sweep's own ends.
+    """Divide out the readout gain, estimated from the section's own ends.
 
     Assumes both ends are off-resonance. Their complex mean estimates gain
     and phase without a separate gain scan.
@@ -1013,14 +1026,17 @@ def remove_gain(frequencies, iq, *, n_extrema_points: int = 5):
 
     if abs(gain) <= 1e-10:
         raise FitFailed(
-            "the trace is zero at both ends, so there is no readout gain to "
-            "divide out"
+            "the estimated endpoint gain is too small to divide out"
         )
     return iq / gain, gain
 
 
 def guess_p0_nonlinear(f, z) -> list[float]:
-    """Initial guesses for :func:`fit_nonlinear_iq`, read off the trace.
+    """Estimate nonlinear parameters from a gain-corrected section.
+
+    Estimate Qr from the nearest samples 3 dB above the dip on each side,
+    falling back to 1e4 if either side is missing. This is a starting estimate,
+    not a measured linewidth.
 
     Args:
         f (np.ndarray): Frequencies (Hz).
@@ -1033,16 +1049,15 @@ def guess_p0_nonlinear(f, z) -> list[float]:
     deepest = np.argmin(magnitude)
     fr_guess = f[deepest]
 
-    # TODO: Estimate Qr from the crossings around the dip; the outermost
-    # samples above the threshold can measure the sweep span instead.
-    # Estimate Qr from the span of samples more than 3 dB above the minimum.
     magnitude_db = 20 * np.log10(magnitude)
     above_3db = magnitude_db > magnitude_db[deepest] + 3
     Qr_guess = 1e4
-    if np.any(above_3db):
-        first, last = np.flatnonzero(above_3db)[[0, -1]]
-        if last > first:
-            Qr_guess = fr_guess / (f[last] - f[first])
+    left = np.flatnonzero(above_3db[:deepest])
+    right = np.flatnonzero(above_3db[deepest + 1:]) + deepest + 1
+    if left.size and right.size:
+        width_hz = abs(f[right[0]] - f[left[-1]])
+        if width_hz > 0:
+            Qr_guess = fr_guess / width_hz
     Qr_guess = np.clip(Qr_guess, 1e3, 1e7)
 
     # amp = Qr/Qc, which is how deep the dip goes.
@@ -1087,7 +1102,7 @@ def fit_nonlinear_iq(
         fit_nonlinearity (bool): Fit ``a``. False constrains it to
             ``[-1e-10, 1e-10]`` to approximate a linear resonator.
         bounds (tuple[list, list] | None): Lower and upper bounds on
-            ``[fr, Qr, amp, phi, a, i0, q0]``. None uses the sweep's own
+            ``[fr, Qr, amp, phi, a, i0, q0]``. None uses the section's own
             frequency range for ``fr``, ``Qr`` in ``[1e3, 1e7]``, ``amp`` in
             ``[0.01, 0.99]``, ``phi`` in ``[-pi/2, pi/2]``, ``a`` in
             ``[0, 0.9]`` and ``i0``, ``q0`` in ``[-100, 100]``. The upper bound
@@ -1111,7 +1126,7 @@ def fit_nonlinear_iq(
 
     Raises:
         FitFailed: if no iteration converged. The message carries the
-            optimizer's own complaint.
+            optimizer's failure message.
         ValueError: if the two arrays do not describe the same trace.
     """
     frequencies = np.asarray(frequencies, dtype=float)
@@ -1159,7 +1174,7 @@ def fit_nonlinear_iq(
     )
 
     best, best_errors, best_residual = None, None, np.inf
-    complaint = "the optimizer did not converge"
+    failure_reason = "the optimizer did not converge"
 
     for _ in range(max_iterations):
         try:
@@ -1172,7 +1187,7 @@ def fit_nonlinear_iq(
                 maxfev=5000,
             )
         except Exception as exc:
-            complaint = str(exc)
+            failure_reason = str(exc)
             break
 
         fitted = [p / s for p, s in zip(fitted_scaled, scale)]
@@ -1192,7 +1207,7 @@ def fit_nonlinear_iq(
             current_p0[2] = max(current_p0[2] * 0.7, scaled_bounds[0][2])
 
     if best is None:
-        raise FitFailed(complaint)
+        raise FitFailed(failure_reason)
 
     params = {name: float(v) for name, v in zip(NONLINEAR_PARAMS, best)}
     errors = {name: float(e) for name, e in zip(NONLINEAR_PARAMS, best_errors)}
@@ -1206,7 +1221,7 @@ def fit_nonlinear_iq(
     return params, errors, float(best_residual)
 
 
-def calculate_residuals(measured, modelled) -> float:
+def calculate_residuals(measured: np.ndarray, modelled: np.ndarray) -> float:
     """Return complex RMS error divided by the measured mean magnitude.
 
     Return the unnormalized RMS error when the mean magnitude is zero.

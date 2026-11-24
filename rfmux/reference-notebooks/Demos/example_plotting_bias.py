@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plot bias points and bifurcation diagnostics from one module's multisweep.
+"""Plot bifurcation diagnostics from one module's multisweep.
 
 Run ``find_bias_points`` to store ``bias_report`` in the module dict::
 
@@ -8,13 +8,12 @@ Run ``find_bias_points`` to store ``bias_report`` in the module dict::
 
     ms_module_output = multisweep_output[crs.module[1].index()]
     find_bias_points(ms_module_output)
-    biasplots.plot_bias_points(ms_module_output)
     biasplots.plot_bifurcation_checks(ms_module_output)
     biasplots.plot_hysteresis_checks(ms_module_output)
 
 ``plot_arc_speed_panels`` evaluates the sweeps directly and does not require
-a saved report. Flagged bias points are
-orange, with the reason shown in the bias-point panel.
+a saved report. To inspect sweeps at the selected bias amplitudes, use
+``example_plotting_multisweep.plot_magnitude_panels(..., iterations="bias")``.
 ``plot_bifurcation_checks`` shows pair strength and both thresholds versus drive,
 matching Periscope; ``plot_arc_speed_panels(..., quantity="spikes")`` shows
 the raw speed changes and the strongest eligible pair.
@@ -31,7 +30,6 @@ from matplotlib.colorbar import Colorbar
 from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter, LogFormatter
 
-from rfmux.core.transferfunctions import convert_roc_to_dbm
 
 from rfmux.tuning import (
     BiasReport,
@@ -46,8 +44,6 @@ __all__ = [
     "AMPLITUDE_CMAP",
     "ARC_QUANTITIES",
     "BATCH_SIZE",
-    "BIAS_COLOUR",
-    "FLAGGED_COLOUR",
     "PLOT_STYLE",
     "PREFERRED_DIRECTION",
     "amplitude_mappable",
@@ -55,10 +51,8 @@ __all__ = [
     "offset_khz",
     "panels_per_row",
     "plot_arc_speed_panels",
-    "plot_bias_points",
     "plot_bifurcation_checks",
     "plot_hysteresis_checks",
-    "square_axes",
 ]
 
 
@@ -82,9 +76,6 @@ BATCH_SIZE = 50
 AMPLITUDE_CMAP = LinearSegmentedColormap.from_list(
     "gnuplot_truncated", plt.cm.gnuplot(np.linspace(0.0, 0.9, 256))
 )
-
-BIAS_COLOUR = "royalblue"  # the chosen operating point
-FLAGGED_COLOUR = "darkorange"  # a bias point that is a default, not a finding
 
 # Mirrors ``rfmux.tuning.bias.PREFERRED_DIRECTION``: which direction a bias
 # frequency is measured on when a step has both and the caller did not say.
@@ -166,14 +157,6 @@ def offset_khz(entry, frequencies=None):
     if frequencies is None:
         frequencies = entry["frequencies"]
     return (np.asarray(frequencies) - entry["original_center_frequency"]) / 1e3
-
-
-def square_axes(panel):
-    """Use equal data scales for I and Q without fixing the axes box."""
-    panel.set_aspect("equal", adjustable="datalim")
-    # A square panel is narrower than the default tick count assumes, and at
-    # this type size the labels run into each other.
-    panel.locator_params(axis="both", nbins=5)
 
 
 def _batches(items, batchlen):
@@ -289,177 +272,6 @@ def _findings(report, names):
     if not findings:
         raise ValueError("This report has no findings, so there is nothing to draw.")
     return findings
-
-
-def _direction_for(report, ms_module_output, direction):
-    """Use the requested or recorded direction, then prefer upward if available."""
-    if direction is not None:
-        return direction
-    recorded = (getattr(report, "settings", None) or {}).get("direction")
-    if recorded is not None:
-        return recorded
-
-    swept = [
-        d
-        for by_direction in ms_module_output["results"].values()
-        for d in by_direction
-    ]
-    return PREFERRED_DIRECTION if PREFERRED_DIRECTION in swept else swept[0]
-
-
-def _entry_for(ms_module_output, name, iteration, direction):
-    """The one sweep a finding came off, with a readable error if it is absent."""
-    try:
-        return ms_module_output["results"][iteration][direction][name]
-    except (KeyError, TypeError):
-        raise ValueError(
-            f"The sweeps passed in do not hold {name!r} at amplitude step "
-            f"{iteration} swept {direction!r}, which is where this bias point "
-            f"came from. These are the sweeps of a different measurement than "
-            f"the report was made from."
-        ) from None
-
-
-def plot_bias_points(
-    ms_module_output: dict,
-    *,
-    projection="magnitude",
-    names=None,
-    direction=None,
-    ncols=None,
-    panel_size=None,
-    title=None,
-    batchlen=BATCH_SIZE,
-    xlim_khz=None,
-):
-    """Plot the selected sweep and bias point, one panel per resonator.
-
-    Flagged findings use FLAGGED_COLOUR and include the reason. A nonlinear
-    fit's ``a`` is shown when its selected sweep has that parameter.
-
-    Args:
-        ms_module_output: one module's output from ``multisweep``, including
-            the ``bias_report`` stored by ``find_bias_points``.
-        projection: "magnitude" for received power in dBm versus frequency,
-            or "iq" for the loop in readout counts. Both mark the bias point.
-        names: which resonators to draw. A name, a list of names, or ``None``
-            for every finding in the report.
-        direction: which sweep direction to draw. ``None`` follows what the
-            report was run with.
-        ncols: panels per row, or ``None`` to let :func:`panels_per_row` pick.
-        panel_size: ``(width, height)`` of one panel, in inches. The default is
-            square for the IQ projection.
-        title: overrides the figure title. The batch marker is still appended.
-        batchlen: resonators per figure; None uses one figure.
-        xlim_khz: ``(low, high)`` frequency-offset range to show in every
-            magnitude panel, in kHz from the sweep centre; ``None`` shows
-            each whole sweep.
-
-    Raises:
-        KeyError: if a requested name has no finding.
-        TypeError: if handed the whole per-module output container.
-        ValueError: for a missing report, unknown projection or missing bias
-            sweep, or ``xlim_khz`` with the IQ projection, which has no
-            frequency axis.
-    """
-    if projection not in ("magnitude", "iq"):
-        raise ValueError(
-            f"Unknown projection {projection!r}. This draws 'magnitude' or 'iq'."
-        )
-    if xlim_khz is not None and projection == "iq":
-        raise ValueError(
-            "xlim_khz sets a frequency axis, and the IQ projection has none. "
-            "Use projection='magnitude', or leave xlim_khz out."
-        )
-    if panel_size is None:
-        panel_size = (6.0, 6.0) if projection == "iq" else (7.0, 5.0)
-
-    report = _bias_report(ms_module_output)
-    findings = _findings(report, names)
-    swept_direction = _direction_for(report, ms_module_output, direction)
-
-    batches = _batches(findings, batchlen)
-    columns = _columns_for(batches, ncols)
-
-    for batch_number, batch in enumerate(batches, start=1):
-        with plt.rc_context(PLOT_STYLE):
-            fig, axes, panels = _panel_grid(len(batch), columns, panel_size)
-
-            for panel, finding in zip(panels, batch):
-                entry = _entry_for(
-                    ms_module_output, finding.name, finding.iteration,
-                    swept_direction,
-                )
-                colour = FLAGGED_COLOUR if not finding.good else BIAS_COLOUR
-                iq = np.asarray(entry["iq_counts"])
-
-                if projection == "magnitude":
-                    panel.plot(offset_khz(entry), convert_roc_to_dbm(np.abs(iq)),
-                               lw=1.5, color="0.35")
-                    panel.axvline(
-                        (finding.frequency_hz - entry["original_center_frequency"])
-                        / 1e3,
-                        color=colour, lw=2.5,
-                    )
-                    if xlim_khz is not None:
-                        panel.set_xlim(xlim_khz)
-                else:
-                    panel.plot(iq.real, iq.imag, lw=1.5, color="0.35")
-                    # Where the tone sits on the loop: the measured sample
-                    # nearest the chosen frequency, since the loop is only
-                    # known at the points that were measured.
-                    nearest = int(
-                        np.argmin(np.abs(
-                            np.asarray(entry["frequencies"]) - finding.frequency_hz
-                        ))
-                    )
-                    panel.plot(iq.real[nearest], iq.imag[nearest],
-                               marker="o", ms=14, mfc="none", mew=3, color=colour)
-                    square_axes(panel)
-
-                panel.set_title(
-                    f"{finding.name}  {finding.amplitude:.4g}", color=colour,
-                )
-                note = (
-                    f"step {finding.iteration}\n"
-                    f"{finding.frequency_hz / 1e6:.6f} MHz"
-                )
-                fit = (entry.get("fits") or {}).get("nonlinear") or {}
-                a = (fit.get("params") or {}).get("a")
-                if a is not None:
-                    note += f"\na = {a:.3f}"
-                    if fit.get("failed_because") is not None:
-                        note += " (fit rejected)"
-                if finding.bifurcated_at is not None:
-                    note += f"\nbifurcated at {finding.bifurcated_at:.4g}"
-                if not finding.good:
-                    note += "\n" + "\n".join(
-                        textwrap.wrap(finding.flagged_because, 32)
-                    )
-                panel.text(0.03, 0.03, note, transform=panel.transAxes,
-                           fontsize=16, va="bottom", color=colour)
-
-            if projection == "magnitude":
-                _outer_labels(axes, "$f - f_\\mathrm{centre}$ [kHz]", "received power [dBm]")
-            else:
-                _outer_labels(axes, "I [counts]", "Q [counts]")
-
-            flagged = sum(1 for f in batch if not f.good)
-            handles = [Line2D([], [], color=BIAS_COLOUR, lw=2.5)]
-            labels = ["bias point"]
-            if flagged:
-                handles.append(Line2D([], [], color=FLAGGED_COLOUR, lw=2.5))
-                labels.append("flagged")
-            fig.legend(handles, labels, loc="outside lower center",
-                       ncols=len(handles))
-
-            _titled(fig, _batch_title(
-                title,
-                f"bias points, {swept_direction} (panel titles are the "
-                f"chosen amplitude)",
-                len(findings), batch_number, len(batches),
-            ))
-            plt.show()
 
 
 def plot_bifurcation_checks(

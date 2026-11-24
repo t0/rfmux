@@ -45,12 +45,10 @@ def test_multisweep_plotters_name_the_module_output_consistently(plotters):
         plotters.multisweep.section_names,
         plotters.multisweep.plot_magnitude_panels,
         plotters.multisweep.plot_iq_panels,
-        plotters.bias.plot_bias_points,
         plotters.bias.plot_bifurcation_checks,
         plotters.bias.plot_hysteresis_checks,
         plotters.bias.plot_arc_speed_panels,
         plotters.fits.plot_fit_panels,
-        plotters.fits.plot_fitted_parameters,
     )
 
     assert {
@@ -219,46 +217,6 @@ def biased_measurement() -> dict:
     return block
 
 
-def test_bias_magnitude_is_received_power(plotters):
-    plotters.bias.plot_bias_points(biased_measurement())
-    panel = plt.gcf().axes[0]
-    np.testing.assert_allclose(
-        panel.lines[0].get_ydata(), [-46.0206, -52.0412, -46.0206], atol=1e-4,
-    )
-    np.testing.assert_allclose(panel.lines[1].get_xdata(), [0, 0])
-    assert panel.get_ylabel() == "received power [dBm]"
-
-
-@pytest.mark.parametrize("projection", ["magnitude", "iq"])
-def test_bias_plot_shows_fitted_nonlinearity_with_readable_text(plotters, projection):
-    block = biased_measurement()
-    block["results"][0]["upward"]["R1"]["fits"] = {
-        "nonlinear": {"params": {"a": 0.731}, "failed_because": None},
-    }
-    plotters.bias.plot_bias_points(block, projection=projection)
-    note = plt.gcf().axes[0].texts[0]
-    assert "a = 0.731" in note.get_text()
-    assert note.get_fontsize() == 16
-
-
-def test_bias_plot_omits_nonlinearity_without_a_parameter(plotters):
-    block = biased_measurement()
-    block["results"][0]["upward"]["R1"]["fits"] = {
-        "nonlinear": {"params": None, "failed_because": "fit did not converge"},
-    }
-    plotters.bias.plot_bias_points(block)
-    assert "a =" not in plt.gcf().axes[0].texts[0].get_text()
-
-
-def test_bias_plot_labels_rejected_nonlinear_fit(plotters):
-    block = biased_measurement()
-    block["results"][0]["upward"]["R1"]["fits"] = {
-        "nonlinear": {"params": {"a": 0.84}, "failed_because": "high residual"},
-    }
-    plotters.bias.plot_bias_points(block)
-    assert "a = 0.840 (fit rejected)" in plt.gcf().axes[0].texts[0].get_text()
-
-
 @pytest.mark.parametrize("noise_gate_factor", [0.0, 50.0])
 def test_bifurcation_plot_matches_periscope_quantity(plotters, noise_gate_factor):
     block = biased_measurement()
@@ -309,13 +267,13 @@ def test_bifurcation_plot_skips_unusable_traces(plotters):
     assert not panel.lines
 
 
-@pytest.mark.parametrize("function", ["plot_bias_points", "plot_bifurcation_checks", "plot_hysteresis_checks"])
+@pytest.mark.parametrize("function", ["plot_bifurcation_checks", "plot_hysteresis_checks"])
 def test_bias_plot_requires_embedded_report(plotters, function):
     with pytest.raises(ValueError, match="run find_bias_points"):
         getattr(plotters.bias, function)(measurement())
 
 
-@pytest.mark.parametrize("function", ["plot_bias_points", "plot_bifurcation_checks", "plot_hysteresis_checks"])
+@pytest.mark.parametrize("function", ["plot_bifurcation_checks", "plot_hysteresis_checks"])
 def test_bias_plot_rejects_separate_report(plotters, function):
     block = biased_measurement()
     report = BiasReport.from_dict(block["bias_report"])
@@ -326,13 +284,14 @@ def test_bias_plot_rejects_separate_report(plotters, function):
 def test_notebook_bias_plot_reads_embedded_report(plotters):
     source = (DEMOS / "bias_finding.md").read_text()
     cell = next(cell for cell in re.findall(r"```python\n(.*?)```", source, re.S)
-                if cell.startswith("biasplots.plot_bias_points("))
-    module_output = re.match(r"biasplots\.plot_bias_points\((\w+)", cell).group(1)
-    namespace = {"biasplots": plotters.bias, module_output: biased_measurement()}
+                if cell.startswith("msplots.plot_magnitude_panels(") and 'iterations="bias"' in cell)
+    module_output = re.match(r"msplots\.plot_magnitude_panels\((\w+)", cell).group(1)
+    namespace = {"msplots": plotters.multisweep, module_output: measurement_with_bias_report(
+        bias_frequency_hz=600e6, bias_amplitude=.01)}
     exec(compile(cell, str(DEMOS / "bias_finding.md"), "exec"), namespace)
     panel = plt.gcf().axes[0]
     np.testing.assert_allclose(
-        panel.lines[0].get_ydata(), [-46.0206, -52.0412, -46.0206], atol=1e-4,
+        panel.lines[0].get_ydata(), [-6.0206, -12.0412, -6.0206], atol=1e-4,
     )
     np.testing.assert_allclose(panel.lines[1].get_xdata(), [0, 0])
 
@@ -353,7 +312,6 @@ def smooth_biased_measurement() -> dict:
 
 @pytest.mark.parametrize("module, function, block", [
     ("multisweep", "plot_magnitude_panels", measurement),
-    ("bias", "plot_bias_points", biased_measurement),
     ("bias", "plot_hysteresis_checks", biased_measurement),
     ("bias", "plot_arc_speed_panels", smooth_biased_measurement),
 ])
@@ -362,13 +320,6 @@ def test_panel_plotters_show_the_requested_frequency_range(
 ):
     getattr(getattr(plotters, module), function)(block(), xlim_khz=(-2.0, 1.5))
     assert plt.gcf().axes[0].get_xlim() == (-2.0, 1.5)
-
-
-def test_iq_bias_points_have_no_frequency_range_to_set(plotters):
-    with pytest.raises(ValueError, match="no frequency axis|has none"):
-        plotters.bias.plot_bias_points(
-            biased_measurement(), projection="iq", xlim_khz=(-2.0, 1.5),
-        )
 
 
 def test_normalized_iq_retains_count_units(plotters):
@@ -396,7 +347,8 @@ def test_netanal_transmission_uses_each_modules_drive_power(plotters):
         "crs0001_rmod1": netanal_measurement(),
         "crs0001_rmod2": netanal_measurement(-12.0, 1),
     }
-    plotters.netanal.plot_netanal(modules)
+    for module_output in modules.values():
+        plotters.netanal.plot_netanal(module_output)
     for number in plt.get_fignums():
         panel = plt.figure(number).axes[0]
         np.testing.assert_allclose(
@@ -669,3 +621,249 @@ def test_search_plotters_use_measurement_arrays(plotters, descending):
     plotters.netanal.plot_candidate_details(na_module_output)
     line = plt.gcf().axes[0].lines[0]
     assert np.min(line.get_ydata()) == np.min(trace["magnitude_db"])
+
+
+@pytest.mark.parametrize("function", ["plot_magnitude_panels", "plot_iq_panels"])
+@pytest.mark.parametrize("color_unit", ["normalized", "dbm"])
+def test_multisweep_batches_keep_selection_colours_and_filename(plotters, function, color_unit):
+    block = measurement(-12.)
+    block["file_metadata"] = {"path": "/measurements/sweep.pkl"}
+    for step in block["results"]:
+        up = block["results"][step]["upward"]
+        up["R2"] = dict(up["R1"])
+        block["results"][step]["downward"] = dict(up)
+    getattr(plotters.multisweep, function)(
+        block, names=["R2", "R1"], iterations=[0, 1],
+        directions="downward", batchlen=1, color_unit=color_unit,
+    )
+    figures = [plt.figure(number) for number in plt.get_fignums()]
+    assert len(figures) == 2
+    for index, fig in enumerate(figures):
+        assert fig._suptitle.get_text() == "sweep.pkl"
+        panel = fig.axes[0]
+        assert panel.get_title().startswith(["R2", "R1"][index])
+        assert len(panel.lines) == 2
+        assert all(line.get_linestyle() == "--" for line in panel.lines)
+        bar = fig.axes[-1]
+        np.testing.assert_allclose(bar.get_ylim(),
+                                   [-52, -32] if color_unit == "dbm" else [.01, .1])
+        assert ("dBm" if color_unit == "dbm" else "normalized") in bar.get_ylabel()
+    for index in range(2):
+        np.testing.assert_allclose(figures[0].axes[0].lines[index].get_color(),
+                                   figures[1].axes[0].lines[index].get_color())
+    cmap = plotters.multisweep.AMPLITUDE_CMAP
+    np.testing.assert_allclose(cmap(0.), plt.get_cmap("gnuplot")(.15))
+    np.testing.assert_allclose(cmap(1.), plt.get_cmap("gnuplot")(.85))
+
+
+def test_multisweep_step_selection_and_unsaved_title(plotters):
+    plotters.multisweep.plot_iq_panels(measurement(), iterations=1, directions=None)
+    fig = plt.gcf()
+    assert fig._suptitle.get_text() == "Unsaved multisweep"
+    assert len(fig.axes[0].lines) == 1
+
+
+@pytest.mark.parametrize("color_unit", ["dbm", "invalid"])
+def test_multisweep_colour_validation(plotters, color_unit):
+    block = measurement()
+    block["dac_scale_dbm"] = None
+    with pytest.raises(ValueError, match="color_unit"):
+        plotters.multisweep.plot_iq_panels(block, color_unit=color_unit)
+
+
+@pytest.mark.parametrize("function", ["plot_netanal", "plot_resonance_search", "plot_candidate_details"])
+@pytest.mark.parametrize("path, title, expected", [
+    ("/data/netanal.pkl", None, "netanal.pkl"),
+    (None, None, "Unsaved network analysis"),
+    ("/data/netanal.pkl", "My scan", "My scan"),
+])
+def test_netanal_plot_titles(plotters, function, path, title, expected):
+    from rfmux.tuning import find_resonances_in_netanal
+    block = netanal_measurement()
+    trace = block["results"]
+    trace["frequencies"] = np.linspace(1e9, 1.001e9, 101)
+    trace["magnitude_db"] = -8 / (1 + ((np.arange(101) - 35) / 3)**2)
+    trace["iq_counts"] = np.ones(101, dtype=complex)
+    if path is not None:
+        block["file_metadata"] = {"path": path}
+    find_resonances_in_netanal(block, min_Q=None, save=False)
+    getattr(plotters.netanal, function)(block, title=title)
+    assert plt.gcf()._suptitle.get_text() == expected
+
+
+@pytest.mark.parametrize("function", ["plot_netanal", "plot_resonance_search", "plot_candidate_details"])
+def test_netanal_plotters_require_one_module(plotters, function):
+    with pytest.raises(TypeError, match="one module's output"):
+        getattr(plotters.netanal, function)({"crs0001_rmod1": netanal_measurement()})
+
+
+def test_netanal_candidate_batches_preserve_markers_and_rejection_reason(plotters, monkeypatch):
+    block = netanal_measurement()
+    block["file_metadata"] = {"path": "/data/netanal.pkl"}
+    accepted = SimpleNamespace(index=1, frequency_hz=600e6, width_hz=2000.,
+                               depth_db=6., rejected_because=None)
+    rejected = SimpleNamespace(index=2, frequency_hz=600.01e6, width_hz=1000.,
+                               depth_db=2., rejected_because="Too shallow")
+    search = SimpleNamespace(candidates=[accepted], rejected=[rejected])
+    monkeypatch.setattr(plotters.netanal, "load_resonance_search", lambda block: search)
+    plotters.netanal.plot_candidate_details(block, include_rejected=True, batchlen=1)
+    figures = [plt.figure(number) for number in plt.get_fignums()]
+    assert len(figures) == 2
+    for fig, candidate in zip(figures, [accepted, rejected]):
+        assert fig._suptitle.get_text() == "netanal.pkl"
+        panel = fig.axes[0]
+        floor = block["results"]["magnitude_db"][candidate.index]
+        np.testing.assert_allclose(panel.collections[0].get_segments()[0],
+                                   [[0, floor], [0, floor + candidate.depth_db]])
+        np.testing.assert_allclose(panel.collections[1].get_segments()[0],
+                                   [[-candidate.width_hz / 2000, floor + candidate.depth_db / 2],
+                                    [candidate.width_hz / 2000, floor + candidate.depth_db / 2]])
+    assert "Too shallow" in figures[1].axes[0].texts[0].get_text()
+
+
+def fitted_measurement(model: str = "skewed", skewed_normalized: bool = True,
+                       scale: float = 0.) -> dict:
+    from rfmux.tuning.fits import s21_skewed, nonlinear_iq
+    block = measurement(scale)
+    block["file_metadata"] = {"path": "/data/fitted_sweep.pkl"}
+    for step in block["results"]:
+        sweep = block["results"][step]["upward"]["R1"]
+        frequencies = np.linspace(599.8e6, 600.2e6, 101)
+        sweep["frequencies"] = frequencies
+        amplitude = sweep["sweep_amplitude"]
+        gain = amplitude * 10**(scale / 20) * 10000
+        if model == "skewed":
+            params = dict(fr=600e6, Qr=10000., Qcre=20000., Qcim=1000., A=gain)
+            iq = s21_skewed(frequencies, **params).astype(complex)
+            if skewed_normalized:
+                params["A"] /= abs(iq[-1])
+            fit = dict(params=params, failed_because=None)
+        else:
+            params = dict(fr=600e6, Qr=10000., amp=.5, phi=.1, a=0., i0=1., q0=.3)
+            iq = gain * nonlinear_iq(frequencies, **params)
+            fit = dict(params=params, gain=gain, failed_because=None)
+        sweep["iq_counts"] = iq
+        sweep["fits"] = {model: fit}
+    return block
+
+
+@pytest.mark.parametrize("model, skewed_normalized", [("skewed", True), ("skewed", False), ("nonlinear", True)])
+@pytest.mark.parametrize("normalize", [True, False])
+@pytest.mark.parametrize("scale", [0., -12.])
+def test_fit_curves_and_measurements_share_power_units(plotters, model, skewed_normalized, normalize, scale):
+    block = fitted_measurement(model, skewed_normalized, scale)
+    plotters.fits.plot_fit_panels(block, model=model, oversample=1,
+                                 normalize=normalize, skewed_normalized=skewed_normalized)
+    panel = plt.gcf().axes[0]
+    for step in block["results"]:
+        sweep = block["results"][step]["upward"]["R1"]
+        expected = convert_roc_to_dbm(abs(sweep["iq_counts"]))
+        if normalize:
+            expected -= convert_dacunits_to_dbm(sweep["sweep_amplitude"], scale)
+        np.testing.assert_allclose(panel.lines[2*step].get_ydata(), expected)
+        np.testing.assert_allclose(panel.lines[2*step+1].get_ydata(), expected)
+    assert panel.get_ylabel() == ("|S21| [dB, drive-referenced]" if normalize else "received power [dBm]")
+
+
+def test_fit_received_power_needs_no_dac_scale(plotters):
+    block = fitted_measurement()
+    block["dac_scale_dbm"] = None
+    with pytest.raises(ValueError, match="normalize=False"):
+        plotters.fits.plot_fit_panels(block)
+    plotters.fits.plot_fit_panels(block, normalize=False)
+    assert plt.gcf().axes[0].get_ylabel() == "received power [dBm]"
+
+
+def test_fit_zero_drive_cannot_be_reference(plotters):
+    block = fitted_measurement()
+    block["results"][0]["upward"]["R1"]["sweep_amplitude"] = 0.
+    with pytest.raises(ValueError, match="positive"):
+        plotters.fits.plot_fit_panels(block)
+
+
+def test_failed_fit_keeps_measured_data_and_reason(plotters):
+    block = fitted_measurement()
+    sweep = block["results"][0]["upward"]["R1"]
+    sweep["fits"]["skewed"] = dict(params=None, failed_because="No convergence")
+    plotters.fits.plot_fit_panels(block, iterations=0)
+    panel = plt.gcf().axes[0]
+    assert len(panel.lines) == 1
+    assert "No convergence" in panel.texts[0].get_text()
+
+
+def test_circle_fit_stays_in_counts_without_dac_scale(plotters):
+    block = measurement()
+    block["dac_scale_dbm"] = None
+    sweep = block["results"][0]["upward"]["R1"]
+    sweep["fits"] = {"circle": dict(center=2+3j, radius=4., failed_because=None)}
+    plotters.fits.plot_fit_panels(block, model="circle", iterations=0)
+    panel = plt.gcf().axes[0]
+    np.testing.assert_allclose(panel.lines[0].get_xdata(), sweep["iq_counts"].real)
+    curve = panel.lines[1].get_xdata() + 1j*panel.lines[1].get_ydata()
+    np.testing.assert_allclose(abs(curve - (2+3j)), 4.)
+    assert panel.get_ylabel() == "Q [counts]"
+
+
+def test_fit_plot_batches_use_filename(plotters):
+    block = fitted_measurement()
+    for step in block["results"]:
+        sweeps = block["results"][step]["upward"]
+        sweeps["R2"] = dict(sweeps["R1"])
+    plotters.fits.plot_fit_panels(block, names=["R2", "R1"], batchlen=1)
+    figures = [plt.figure(number) for number in plt.get_fignums()]
+    assert len(figures) == 2
+    assert all(fig._suptitle.get_text() == "fitted_sweep.pkl" for fig in figures)
+
+
+@pytest.mark.parametrize("function", ["plot_magnitude_panels", "plot_iq_panels"])
+@pytest.mark.parametrize("directions", [None, "downward"])
+def test_multisweep_bias_selection_uses_each_resonators_amplitude(plotters, function, directions):
+    block = measurement_with_bias_report()
+    catalog = block["bias_report"]["catalog"]["resonators"]
+    catalog["R2"] = dict(catalog["R1"], channel=2, bias=dict(catalog["R1"]["bias"], amplitude=.01))
+    for step in block["results"]:
+        up = block["results"][step]["upward"]
+        up["R2"] = dict(up["R1"])
+        block["results"][step]["downward"] = dict(up)
+    getattr(plotters.multisweep, function)(
+        block, iterations="bias", directions=directions,
+        names=["R2", "R1"], batchlen=1, normalize=False,
+    )
+    figures = [plt.figure(number) for number in plt.get_fignums()]
+    assert len(figures) == 2
+    for index, step in enumerate([0, 1]):
+        panel = figures[index].axes[0]
+        traces = [line for line in panel.lines if len(line.get_xdata()) == 3]
+        assert len(traces) == (2 if directions is None else 1)
+        sweep = block["results"][step]["upward"]["R1"]
+        if function == "plot_magnitude_panels":
+            np.testing.assert_allclose(traces[0].get_ydata(), convert_roc_to_dbm(abs(sweep["iq_counts"])))
+        else:
+            np.testing.assert_allclose(traces[0].get_xdata(), sweep["iq_counts"].real)
+        if directions == "downward":
+            assert traces[0].get_linestyle() == "--"
+
+
+@pytest.mark.parametrize("problem, message", [
+    ("no_report", "requires a bias_report"),
+    ("missing_bias", "no reported bias amplitude"),
+    ("unmatched", "no sweep matching"),
+])
+def test_multisweep_bias_selection_requires_a_matching_reported_amplitude(plotters, problem, message):
+    block = measurement_with_bias_report()
+    if problem == "no_report":
+        del block["bias_report"]
+    elif problem == "missing_bias":
+        block["bias_report"]["catalog"]["resonators"]["R1"]["bias"] = None
+    else:
+        block["bias_report"]["catalog"]["resonators"]["R1"]["bias"]["amplitude"] = .09
+    with pytest.raises(ValueError, match=message):
+        plotters.multisweep.plot_magnitude_panels(block, iterations="bias")
+
+
+def test_multisweep_bias_selection_tolerates_amplitude_roundoff(plotters):
+    block = measurement_with_bias_report(bias_amplitude=.1 * (1 + 5e-7))
+    plotters.multisweep.plot_magnitude_panels(block, iterations="bias")
+    traces = [line for line in plt.gcf().axes[0].lines if len(line.get_xdata()) == 3]
+    assert len(traces) == 1
+    assert traces[0].get_linewidth() == 3.5

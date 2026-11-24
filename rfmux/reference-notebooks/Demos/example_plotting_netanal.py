@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Plot network analyses, resonance searches and candidate measurements.
+"""Plot one module's network analysis and saved resonance search.
 
-    from rfmux.tuning import find_resonances_in_netanal
     import example_plotting_netanal as naplots
 
-    naplots.plot_netanal(netanal)
-    found = find_resonances_in_netanal(netanal[crs.module[1].index()])
-    naplots.plot_resonance_search(netanal)
-    naplots.plot_candidate_details(netanal)
+    na_module_output = netanal_output[crs.module[1].index()]
+    naplots.plot_netanal(na_module_output)
+    naplots.plot_resonance_search(na_module_output)
+    naplots.plot_candidate_details(na_module_output, batchlen=50)
 
-Plotters accept a single module's result or results keyed by module ID.
-Candidate panels show sampled dips with the finder's depth and width markers.
-Style is applied per figure; ``batchlen=None`` puts all candidates in one
-candidate-detail figure per module.
+Search plots require find_resonances_in_netanal to have run on the module.
+Titles use the saved filename; title overrides it. Candidate markers show
+measured depth and width, not fitted Q values. Edit each function's plotting
+loop to customize its view.
 """
 
 import textwrap
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -30,7 +30,6 @@ __all__ = [
     "FOUND_COLOUR",
     "REJECTED_COLOUR",
     "panels_per_row",
-    "labelled_traces",
     "plot_netanal",
     "plot_resonance_search",
     "plot_candidate_details",
@@ -57,7 +56,7 @@ FOUND_COLOUR = "red"
 REJECTED_COLOUR = "darkorange"
 
 
-def panels_per_row(count, few=5, many=7):
+def panels_per_row(count: int, few: int = 5, many: int = 7) -> int:
     """Choose a column count from the number of panels."""
     if count > 30:
         return many
@@ -66,297 +65,198 @@ def panels_per_row(count, few=5, many=7):
     return few
 
 
-def labelled_traces(result, what):
-    """Wrap a single result with an empty label, or copy results keyed by module ID."""
-    if isinstance(result, dict) and "results" not in result and all(
-        isinstance(key, str) for key in result
-    ):
-        return dict(result)
-    return {"": result}
-
-
-def _batches(items, batchlen):
-    """*items* cut into chunks of at most *batchlen*. Falsy means one chunk."""
-    if not batchlen or batchlen >= len(items):
-        return [items]
-    return [items[start:start + batchlen] for start in range(0, len(items), batchlen)]
-
-
-def _titled(fig, text):
-    """Wrap the figure title and reserve space above the panel titles."""
-    # Wrapped to roughly what the figure is wide enough to hold at the title's
-    # type size: a one-panel figure is only a few inches across, and an
-    # unwrapped title simply runs off both ends of it.
-    columns = max(24, int(fig.get_figwidth() / 0.16))
-    lines = textwrap.wrap(text, columns) or [text]
-    band = (0.3 + 0.32 * len(lines)) / fig.get_figheight()
-    fig.get_layout_engine().set(rect=(0, 0, 1, 1 - band))
-    fig.suptitle("\n".join(lines), y=1 - band / 2, va="center")
+def _title(na_module_output: dict, title: str | None) -> str:
+    if "results" not in na_module_output:
+        raise TypeError("Pass one module's output: netanal_output[module_id].")
+    if title is not None:
+        return title
+    path = na_module_output.get("file_metadata", {}).get("path")
+    return Path(path).name if path else "Unsaved network analysis"
 
 
 def plot_netanal(
-    netanal, phase=True, figsize=(14.0, 8.0), title=None,
+    na_module_output: dict, phase: bool = True,
+    figsize: tuple = (14.0, 8.0), title: str | None = None,
     *, normalize: bool = True,
-):
-    """|S21| and phase against frequency, one figure per trace measured.
+) -> None:
+    """Plot saved drive-referenced dB and optional phase against frequency.
 
-    Args:
-        netanal: what ``crs.take_netanal()`` returned — the dict keyed by
-            module identifier, or one module's output out of it. A figure is
-            drawn for each module in it.
-        phase: draw the phase in a second panel under the magnitude.
-        figsize: ``(width, height)`` of the whole figure, in inches.
-        title: overrides the figure title.
-        normalize: use the saved drive-referenced ``magnitude_db`` array.
-            False shows received power in dBm.
-
-    Raises:
-        ValueError: if the measurement has no drive-referenced magnitude.
+    normalize=False shows received power in dBm instead.
     """
-    for label, na_module_output in labelled_traces(netanal, "sweep").items():
-        trace = na_module_output["results"]
-        frequencies = np.asarray(trace["frequencies"])
-        iq = np.asarray(trace["iq_counts"])
-        if normalize:
-            magnitude = trace["magnitude_db"]
-            if magnitude is None:
-                raise ValueError("No drive-referenced magnitude; use normalize=False.")
-            ylabel = "|S21| [dB, drive-referenced]"
-        else:
-            magnitude = convert_roc_to_dbm(np.abs(iq))
-            ylabel = "received power [dBm]"
+    title = _title(na_module_output, title)
+    trace = na_module_output["results"]
+    frequencies = np.asarray(trace["frequencies"])
+    iq = np.asarray(trace["iq_counts"])
+    if normalize:
+        magnitude = trace["magnitude_db"]
+        if magnitude is None:
+            raise ValueError("No drive-referenced magnitude; use normalize=False.")
+        ylabel = "|S21| [dB, drive-referenced]"
+    else:
+        magnitude = convert_roc_to_dbm(np.abs(iq))
+        ylabel = "received power [dBm]"
 
-        with plt.rc_context(PLOT_STYLE):
-            nrows = 2 if phase else 1
-            fig, axes = plt.subplots(
-                nrows, 1, figsize=figsize, sharex=True,
-                constrained_layout=True, squeeze=False,
-            )
-            panels = axes[:, 0]
+    with plt.rc_context(PLOT_STYLE):
+        nrows = 2 if phase else 1
+        fig, axes = plt.subplots(
+            nrows, 1, figsize=figsize, sharex=True,
+            constrained_layout=True, squeeze=False,
+        )
+        panels = axes[:, 0]
 
-            panels[0].plot(frequencies / 1e6, magnitude, lw=1.0)
-            panels[0].set_ylabel(ylabel)
+        panels[0].plot(frequencies / 1e6, magnitude, lw=1.0)
+        panels[0].set_ylabel(ylabel)
 
-            if nrows == 2:
-                panels[1].plot(frequencies / 1e6, np.degrees(np.angle(iq)), lw=1.0)
-                panels[1].set_ylabel("phase [deg]")
+        if nrows == 2:
+            panels[1].plot(frequencies / 1e6, np.degrees(np.angle(iq)), lw=1.0)
+            panels[1].set_ylabel("phase [deg]")
 
-            panels[-1].set_xlabel("frequency [MHz]")
+        panels[-1].set_xlabel("frequency [MHz]")
 
-            # min/max, not the ends: a downward netanal comes back descending,
-            # in the order it was measured, and the band is still the band.
-            span = f"{frequencies.min() / 1e6:.1f}–{frequencies.max() / 1e6:.1f} MHz"
-            _titled(fig, title if title is not None else (
-                f"network analysis{f' — {label}' if label else ''}: "
-                f"{len(frequencies)} points over {span}"
-            ))
-            plt.show()
+        fig.suptitle(title)
+        plt.show()
 
 
 def plot_resonance_search(
-    netanal, figsize=(16.0, 6.0), title=None, mark_rejected=True
-):
-    """Plot the searched trace with accepted candidates circled and rejected ones marked.
+    na_module_output: dict, figsize: tuple = (16.0, 6.0),
+    title: str | None = None, mark_rejected: bool = True,
+) -> None:
+    """Plot the measured trace with accepted and optionally rejected candidates."""
+    title = _title(na_module_output, title)
+    found = load_resonance_search(na_module_output)
+    trace = na_module_output["results"]
+    with plt.rc_context(PLOT_STYLE):
+        fig, panel = plt.subplots(figsize=figsize, constrained_layout=True)
 
-    Args:
-        netanal: one module's output, or outputs keyed by module identifier,
-            containing saved resonance searches. A figure is drawn for each.
-        figsize: ``(width, height)`` of the whole figure, in inches.
-        title: overrides the figure title.
-        mark_rejected: draw the rejected candidates as well as the accepted.
-    """
-    for label, na_module_output in labelled_traces(netanal, "sweep").items():
-        found = load_resonance_search(na_module_output)
-        trace = na_module_output["results"]
-        with plt.rc_context(PLOT_STYLE):
-            fig, panel = plt.subplots(figsize=figsize, constrained_layout=True)
-
-            panel.plot(
-                trace["frequencies"] / 1e6, trace["magnitude_db"], lw=0.9, zorder=1,
+        panel.plot(
+            trace["frequencies"] / 1e6, trace["magnitude_db"], lw=0.9, zorder=1,
+        )
+        if found.candidates:
+            indices = [c.index for c in found.candidates]
+            panel.scatter(
+                trace["frequencies"][indices] / 1e6,
+                trace["magnitude_db"][indices],
+                s=200, facecolor="none", edgecolor=FOUND_COLOUR, lw=2, zorder=3,
+                label=f"found ({len(found.candidates)})",
             )
-            if found.candidates:
-                indices = [c.index for c in found.candidates]
-                panel.scatter(
-                    trace["frequencies"][indices] / 1e6,
-                    trace["magnitude_db"][indices],
-                    s=200, facecolor="none", edgecolor=FOUND_COLOUR, lw=2, zorder=3,
-                    label=f"found ({len(found.candidates)})",
+        if mark_rejected:
+            for candidate in found.rejected:
+                panel.axvline(
+                    candidate.frequency_hz / 1e6,
+                    color=REJECTED_COLOUR, ls="--", lw=1.5, alpha=0.8, zorder=2,
                 )
-            if mark_rejected:
-                for candidate in found.rejected:
-                    panel.axvline(
-                        candidate.frequency_hz / 1e6,
-                        color=REJECTED_COLOUR, ls="--", lw=1.5, alpha=0.8, zorder=2,
-                    )
-                if found.rejected:
-                    # A proxy handle: one legend entry for the whole set rather
-                    # than one per line.
-                    panel.add_line(Line2D(
-                        [], [], color=REJECTED_COLOUR, ls="--", lw=1.5,
-                        label=f"rejected ({len(found.rejected)})",
-                    ))
+            if found.rejected:
+                # A proxy handle: one legend entry for the whole set rather
+                # than one per line.
+                panel.add_line(Line2D(
+                    [], [], color=REJECTED_COLOUR, ls="--", lw=1.5,
+                    label=f"rejected ({len(found.rejected)})",
+                ))
 
-            panel.set_xlabel("frequency [MHz]")
-            panel.set_ylabel("|S21| [dB, norm.]")
-            if found.candidates or (mark_rejected and found.rejected):
-                panel.legend(loc="lower right")
+        panel.set_xlabel("frequency [MHz]")
+        panel.set_ylabel("|S21| [dB, drive-referenced]")
+        if found.candidates or (mark_rejected and found.rejected):
+            panel.legend(loc="lower right")
 
-            _titled(fig, title if title is not None else (
-                f"resonance search{f' — {label}' if label else ''}: "
-                f"{len(found)} found, {len(found.rejected)} rejected"
-            ))
-            plt.show()
+        fig.suptitle(title)
+        plt.show()
 
 
 def plot_candidate_details(
-    netanal,
-    include_rejected=False,
-    span_widths=4.0,
-    ncols=None,
-    panel_size=(6.0, 5.0),
-    title=None,
-    batchlen=BATCH_SIZE,
-):
+    na_module_output: dict, include_rejected: bool = False,
+    span_widths: float = 4.0, ncols: int | None = None,
+    panel_size: tuple = (6.0, 5.0), title: str | None = None,
+    batchlen: int | None = BATCH_SIZE,
+) -> None:
     """Plot sampled dips with measured depth and half-depth width markers.
 
-    Markers use the resonance finder's measurements. They are not fitted Q values.
-
-    Args:
-        netanal: one module's output, or outputs keyed by module identifier,
-            containing saved resonance searches.
-        include_rejected: show rejected candidates and their rejection reasons.
-        span_widths: how many measured widths either side of the candidate to
-            show. Widened automatically when that would be too few samples to
-            look at.
-        ncols: panels per row, or ``None`` to let :func:`panels_per_row` pick.
-        panel_size: ``(width, height)`` of one panel, in inches.
-        title: overrides the figure title. The batch marker is still appended.
-        batchlen: candidates per figure; None uses one figure.
+    span_widths sets the window on each side, with at least eight samples per
+    side where available. batchlen=None puts all candidates in one figure.
+    include_rejected adds rejected candidates and their rejection reasons.
     """
-    for label, na_module_output in labelled_traces(netanal, "sweep").items():
-        found = load_resonance_search(na_module_output)
-        trace = na_module_output["results"]
-        shown = list(found.candidates)
-        if include_rejected:
-            # In frequency order, so a rejected candidate sits next to the
-            # accepted ones it was competing with rather than after all of them.
-            shown = sorted(shown + list(found.rejected), key=lambda c: c.frequency_hz)
-        if not shown:
-            raise ValueError(
-                f"This search{f' ({label})' if label else ''} has no candidates "
-                f"to draw. It rejected {len(found.rejected)}"
-                + (", which include_rejected=True would show."
-                   if found.rejected else ", and found nothing.")
+    title = _title(na_module_output, title)
+    found = load_resonance_search(na_module_output)
+    trace = na_module_output["results"]
+    candidates = list(found.candidates)
+    if include_rejected:
+        candidates.extend(found.rejected)
+        candidates.sort(key=lambda candidate: candidate.frequency_hz)
+    if not candidates:
+        raise ValueError("No candidates to draw; use include_rejected=True to show rejected candidates.")
+
+    spacing = float(np.mean(np.abs(np.diff(trace["frequencies"]))))
+    batch_size = batchlen or len(candidates)
+    columns = ncols or panels_per_row(min(batch_size, len(candidates)))
+    columns = min(columns, batch_size, len(candidates))
+    for start in range(0, len(candidates), batch_size):
+        batch = candidates[start:start + batch_size]
+        with plt.rc_context(PLOT_STYLE):
+            nrows = -(-len(batch) // columns)  # ceiling division, no import needed
+            fig, axes = plt.subplots(
+                nrows, columns,
+                figsize=(panel_size[0] * columns, panel_size[1] * nrows),
+                constrained_layout=True, squeeze=False,
             )
+            panels = axes.ravel()
+            for spare in panels[len(batch):]:
+                spare.set_visible(False)
 
-        spacing = float(np.mean(np.abs(np.diff(trace["frequencies"]))))
-        batches = _batches(shown, batchlen)
-        # One column count for every figure, taken from a full batch, so that
-        # a short final batch is drawn at the same width as the ones before it.
-        columns = ncols if ncols is not None else panels_per_row(len(batches[0]))
-        columns = min(columns, len(batches[0]))
+            for index in range(len(batch)):
+                panel = panels[index]
+                candidate = batch[index]
+                rejected = candidate.rejected_because is not None
+                colour = REJECTED_COLOUR if rejected else FOUND_COLOUR
 
-        for batch_number, batch in enumerate(batches, start=1):
-            _draw_candidate_batch(
-                batch, trace, spacing, span_widths, columns, panel_size,
-                _batch_title(
-                    title, label, len(shown), len(found), found, batch_number,
-                    len(batches),
-                ),
-            )
-
-
-def _batch_title(title, label, shown, accepted, found, batch_number, batch_count):
-    """What goes above the figure, plus which batch of how many it is."""
-    if title is None:
-        title = (
-            f"candidates{f' — {label}' if label else ''}: {shown} drawn, "
-            f"{accepted} accepted, {len(found.rejected)} rejected"
-        )
-    if batch_count > 1:
-        return f"{title}  [batch {batch_number} of {batch_count}]"
-    return title
-
-
-def _draw_candidate_batch(
-    batch, trace, spacing, span_widths, columns, panel_size, title
-):
-    """One figure, holding one batch of candidates."""
-    with plt.rc_context(PLOT_STYLE):
-        nrows = -(-len(batch) // columns)  # ceiling division, no import needed
-        fig, axes = plt.subplots(
-            nrows, columns,
-            figsize=(panel_size[0] * columns, panel_size[1] * nrows),
-            constrained_layout=True, squeeze=False,
-        )
-        panels = axes.ravel()
-        for spare in panels[len(batch):]:
-            spare.set_visible(False)
-
-        for panel, candidate in zip(panels, batch):
-            rejected = candidate.rejected_because is not None
-            colour = REJECTED_COLOUR if rejected else FOUND_COLOUR
-
-            # A window a few widths wide, but never so few samples that there
-            # is nothing to look at — an unresolved dip is exactly the case
-            # this plot exists to show.
-            half = max(int(np.ceil(span_widths * candidate.width_hz / spacing)), 8)
-            low = max(candidate.index - half, 0)
-            high = min(candidate.index + half + 1, len(trace["frequencies"]))
-            panel.plot(
-                (trace["frequencies"][low:high] - candidate.frequency_hz) / 1e3,
-                trace["magnitude_db"][low:high],
-                ".-", ms=8, lw=1.2,
-            )
-
-            # Depth and width as the finder measured them. The width bar is
-            # drawn centred; find_peaks' two crossings are usually a little
-            # asymmetric.
-            floor = trace["magnitude_db"][candidate.index]
-            panel.vlines(0.0, floor, floor + candidate.depth_db, color=colour, lw=2.5)
-            panel.hlines(
-                floor + candidate.depth_db / 2,
-                -candidate.width_hz / 2e3, candidate.width_hz / 2e3,
-                color=colour, lw=2.5,
-            )
-
-            panel.set_title(
-                f"{candidate.frequency_hz / 1e6:.3f} MHz", color=colour,
-            )
-            note = (
-                f"{candidate.depth_db:.1f} dB deep\n"
-                f"{candidate.width_hz / 1e3:.1f} kHz wide"
-            )
-            if rejected:
-                # The reason is a sentence, so wrap it rather than let it run
-                # off the panel.
-                note += "\n" + "\n".join(
-                    textwrap.wrap(candidate.rejected_because, 34)
+                # A window a few widths wide, but never so few samples that there
+                # is nothing to look at — an unresolved dip is exactly the case
+                # this plot exists to show.
+                half = max(int(np.ceil(span_widths * candidate.width_hz / spacing)), 8)
+                low = max(candidate.index - half, 0)
+                high = min(candidate.index + half + 1, len(trace["frequencies"]))
+                panel.plot(
+                    (trace["frequencies"][low:high] - candidate.frequency_hz) / 1e3,
+                    trace["magnitude_db"][low:high],
+                    ".-", ms=8, lw=1.2,
                 )
-            panel.text(
-                0.04, 0.06, note, transform=panel.transAxes, fontsize=12,
-                va="bottom",
-            )
 
-        # Axis labels on the outer edge only: repeating them in every panel of
-        # a 50-candidate grid costs more room than the panels themselves. The x
-        # label goes on the lowest *visible* panel of each column, which is not
-        # the bottom row when the candidate count does not fill the grid.
-        for column in range(axes.shape[1]):
-            visible = [panel for panel in axes[:, column] if panel.get_visible()]
-            if visible:
-                visible[-1].set_xlabel("$f - f_\\mathrm{candidate}$ [kHz]")
-        for panel in axes[:, 0]:
-            if panel.get_visible():
-                panel.set_ylabel("|S21| [dB, norm.]")
+                # Depth and width as the finder measured them. The width bar is
+                # drawn centred; find_peaks' two crossings are usually a little
+                # asymmetric.
+                floor = trace["magnitude_db"][candidate.index]
+                panel.vlines(0.0, floor, floor + candidate.depth_db, color=colour, lw=2.5)
+                panel.hlines(
+                    floor + candidate.depth_db / 2,
+                    -candidate.width_hz / 2e3, candidate.width_hz / 2e3,
+                    color=colour, lw=2.5,
+                )
 
-        if any(c.rejected_because is not None for c in batch):
-            fig.legend(
-                [Line2D([], [], color=FOUND_COLOUR, lw=2.5),
-                 Line2D([], [], color=REJECTED_COLOUR, lw=2.5)],
-                ["accepted", "rejected"],
-                loc="outside lower center", ncols=2,
-            )
+                panel.set_xlabel("$f - f_\\mathrm{candidate}$ [kHz]")
+                panel.set_ylabel("|S21| [dB, drive-referenced]")
+                panel.set_title(
+                    f"{candidate.frequency_hz / 1e6:.3f} MHz", color=colour,
+                )
+                note = (
+                    f"{candidate.depth_db:.1f} dB deep\n"
+                    f"{candidate.width_hz / 1e3:.1f} kHz wide"
+                )
+                if rejected:
+                    # The reason is a sentence, so wrap it rather than let it run
+                    # off the panel.
+                    note += "\n" + "\n".join(
+                        textwrap.wrap(candidate.rejected_because, 34)
+                    )
+                panel.text(
+                    0.04, 0.06, note, transform=panel.transAxes, fontsize=12,
+                    va="bottom",
+                )
 
-        _titled(fig, title)
-        plt.show()
+            if any(c.rejected_because is not None for c in batch):
+                fig.legend(
+                    [Line2D([], [], color=FOUND_COLOUR, lw=2.5),
+                     Line2D([], [], color=REJECTED_COLOUR, lw=2.5)],
+                    ["accepted", "rejected"],
+                    loc="outside lower center", ncols=2,
+                )
+
+            fig.suptitle(title)
+            plt.show()

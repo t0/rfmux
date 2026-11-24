@@ -1,24 +1,14 @@
 #!/usr/bin/env python3
-"""Plot magnitude and IQ traces from one module's multisweep.
+"""Magnitude and IQ panels for one module's multisweep output.
 
-    import example_plotting_multisweep as msplots
-
-    ms_module_output = multisweep_output[crs.module[1].index()]
-    msplots.plot_magnitude_panels(ms_module_output)
-    msplots.plot_iq_panels(ms_module_output)
-
-Each resonator gets a panel, with amplitude steps coloured by drive and sweep
-directions distinguished by line style. Select traces with ``names``,
-``iterations`` and ``directions``. Once the multisweep has a bias report,
-magnitude panels mark its new bias frequency and thicken a trace swept at its
-new bias amplitude. Magnitude defaults to drive-referenced dB; IQ defaults to
-readout counts divided by the drive's DAC fraction.
-
-Style is applied per figure. Batches share a colour scale; ``batchlen=None``
-puts all resonators in one figure.
+Select traces with names, iterations and directions; batchlen=None draws one
+figure. Titles use file_metadata["path"] when available. color_unit chooses
+"normalized" (the default) or "dbm"; all batches share the same colour scale.
+Edit the trace loop in either plotting function to customize that view.
 """
 
 import textwrap
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -29,7 +19,7 @@ from matplotlib.ticker import FuncFormatter, LogFormatter
 
 from rfmux.core.resonators import ResonatorCatalog
 from rfmux.core.transferfunctions import convert_dacunits_to_dbm, convert_roc_to_dbm
-from rfmux.tuning import collect_amplitude_iterations_for
+from rfmux.tuning import collect_amplitude_iterations_for, find_iteration_matching_amplitude
 
 __all__ = [
     "AMPLITUDE_CMAP",
@@ -48,9 +38,9 @@ __all__ = [
 ]
 
 
-# Truncate pale yellows to keep traces visible on white.
+# Use the middle of the colormap to avoid black and pale yellow endpoints.
 AMPLITUDE_CMAP = LinearSegmentedColormap.from_list(
-    "gnuplot_truncated", plt.cm.gnuplot(np.linspace(0.0, 0.9, 256))
+    "gnuplot_truncated", plt.cm.gnuplot(np.linspace(0.15, 0.85, 256))
 )
 
 # Direction as line style, so colour is left to mean amplitude and nothing
@@ -164,45 +154,45 @@ def _as_list(value):
     return list(value)
 
 
-def _collect_traces(ms_module_output, names, iterations, directions):
-    """Select sweeps as ``{name: [(iteration, direction, sweep), ...]}``."""
-    # Always called, even when names were given, so that being handed the
-    # whole per-module container is caught here with a sentence about it.
+def _collect_traces(ms_module_output: dict, names, iterations, directions) -> dict:
+    """Collect selected sweeps by resonator, retaining their direction."""
     measured_names = section_names(ms_module_output)
-    if not measured_names:
-        raise ValueError("This measurement holds no sweeps, so there is nothing to draw.")
-    wanted_names = _as_list(names) or measured_names
-    wanted_iterations = _as_list(iterations)
-    wanted_directions = _as_list(directions)
-
-    collected = {}
-    for name in wanted_names:
-        traces = []
-        # collect_amplitude_iterations_for raises a helpful KeyError naming the
-        # sections in play, so a mistyped resonator name is already covered.
+    names = measured_names if names is None else _as_list(names)
+    at_bias = isinstance(iterations, str) and iterations == "bias"
+    bias_catalog = {}
+    if at_bias:
+        report = ms_module_output.get("bias_report")
+        if report is None or report.get("catalog") is None:
+            raise ValueError('iterations="bias" requires a bias_report; run find_bias_points first.')
+        bias_catalog = report["catalog"]["resonators"]
+    iterations = None if at_bias else _as_list(iterations)
+    directions = _as_list(directions)
+    records = {}
+    for name in names:
+        records[name] = []
         measured = collect_amplitude_iterations_for(ms_module_output, name)
-        for iteration, by_direction in measured.items():
-            if wanted_iterations is not None and iteration not in wanted_iterations:
+        if at_bias:
+            bias = bias_catalog.get(name, {}).get("bias")
+            if bias is None or bias.get("amplitude") is None:
+                raise ValueError(f"{name} has no reported bias amplitude.")
+            amplitude = bias["amplitude"]
+            matched, step = find_iteration_matching_amplitude(ms_module_output, name, amplitude)
+            measured = {step: matched}
+        for step in measured:
+            if iterations is not None and step not in iterations:
                 continue
-            for direction in wanted_directions:
-                if direction in by_direction:
-                    traces.append((iteration, direction, by_direction[direction]))
-        if traces:
-            collected[name] = traces
-
-    if not collected:
-        available = collect_amplitude_iterations_for(
-            ms_module_output, wanted_names[0]
-        )
-        directions_swept = sorted(
-            {d for by_direction in available.values() for d in by_direction}
-        )
-        raise ValueError(
-            f"Nothing to plot: iterations={iterations!r} directions={directions!r} "
-            f"selected none of the sweeps taken. This measurement has "
-            f"iterations {list(available)} and directions {directions_swept}."
-        )
-    return collected
+            for direction in measured[step]:
+                if directions is None or direction in directions:
+                    sweep = measured[step][direction]
+                    if at_bias and not np.isclose(sweep["sweep_amplitude"], amplitude,
+                                                   rtol=BIAS_AMPLITUDE_RTOL, atol=0):
+                        raise ValueError(f"{name} has no sweep matching its reported bias amplitude {amplitude:g}.")
+                    records[name].append(dict(sweep, sweep_direction=direction))
+        if not records[name]:
+            del records[name]
+    if not records:
+        raise ValueError("No sweeps to plot for the selected names, iterations and directions.")
+    return records
 
 
 def panels_per_row(count, few=5, many=7):
@@ -257,319 +247,182 @@ def _panel_grid(count, ncols, panel_size):
     return fig, axes, panels[:count]
 
 
-def _plot_panels(
-    ms_module_output,
-    draw,
-    xlabel,
-    ylabel,
-    what,
-    names=None,
-    iterations=None,
-    directions=("upward", "downward"),
-    normalize=True,
-    ncols=None,
-    panel_size=(7.0, 5.0),
-    title=None,
-    batchlen=BATCH_SIZE,
-    equal_aspect=False,
-    show_bias_frequency=False,
-    highlight_bias_amplitude=False,
-):
-    """Draw panels with the supplied trace callback.
-
-    The callback receives ``panel, sweep, colour, style, normalize, highlight``.
-    Set ``equal_aspect`` for IQ plots.
-    """
-    traces_by_name = _collect_traces(
-        ms_module_output, names, iterations, directions
-    )
-    bias_points = (_reported_bias_points(ms_module_output)
-                   if show_bias_frequency or highlight_bias_amplitude else {})
-    every_trace = [
-        sweep for traces in traces_by_name.values() for _, _, sweep in traces
-    ]
-
-    # One colour scale for every figure this call produces, built before the
-    # batching: a colourbar that meant something different from one batch to
-    # the next would make the batches impossible to compare, which is the
-    # whole point of splitting them rather than plotting a subset.
-    mappable = amplitude_mappable([sweep["sweep_amplitude"] for sweep in every_trace])
-    steps = sorted(
-        {iteration for traces in traces_by_name.values() for iteration, _, _ in traces}
-    )
-
-    batches = _batches(list(traces_by_name.items()), batchlen)
-    # One column count for every figure, taken from a full batch, so that a
-    # short final batch is drawn at the same width as the ones before it
-    # instead of stretching to fill the row.
-    columns = ncols if ncols is not None else panels_per_row(len(batches[0]))
-    columns = min(columns, len(batches[0]))
-
-    for batch_number, batch in enumerate(batches, start=1):
-        _draw_figure(
-            batch, draw, mappable, xlabel, ylabel, normalize, columns, panel_size,
-            equal_aspect, bias_points, show_bias_frequency,
-            highlight_bias_amplitude,
-            title=_figure_title(
-                title, what, len(traces_by_name), steps, batch_number, len(batches)
-            ),
-        )
+def _colours(records: dict, color_unit: str, dac_scale: float | None):
+    """One colour scale for all selected sweeps and batches."""
+    if color_unit not in ("normalized", "dbm"):
+        raise ValueError("color_unit must be 'dbm' or 'normalized'")
+    values = []
+    for name in records:
+        for sweep in records[name]:
+            amplitude = sweep["sweep_amplitude"]
+            if color_unit == "dbm":
+                if dac_scale is None or not np.isfinite(dac_scale):
+                    raise ValueError("dBm colours require a finite dac_scale_dbm; use color_unit='normalized'.")
+                if not np.isfinite(amplitude) or amplitude <= 0:
+                    raise ValueError("dBm colours require a finite, positive amplitude.")
+                amplitude = convert_dacunits_to_dbm(amplitude, dac_scale)
+            values.append(amplitude)
+    if color_unit == "normalized":
+        return amplitude_mappable(values)
+    low, high = min(values), max(values)
+    if low == high:
+        low, high = low - 1, high + 1
+    return plt.cm.ScalarMappable(norm=Normalize(low, high), cmap=AMPLITUDE_CMAP)
 
 
-def _reported_bias_points(ms_module_output):
-    """Bias points selected by the multisweep's saved bias report, if any."""
-    report = ms_module_output.get("bias_report")
-    if report is None:
-        return {}
-    catalog = report.get("catalog")
-    if catalog is None:
-        return {}
-    return {
-        resonator.name: resonator.bias
-        for resonator in ResonatorCatalog.from_dict(catalog)
-    }
+def _filename(ms_module_output: dict, title: str | None) -> str:
+    if title is not None:
+        return title
+    path = ms_module_output.get("file_metadata", {}).get("path")
+    return Path(path).name if path else "Unsaved multisweep"
 
 
-def _figure_title(title, what, section_count, steps, batch_number, batch_count):
-    """What goes above the figure, plus which batch of how many it is."""
-    if title is None:
-        title = (
-            f"{what}: {section_count} sweep "
-            f"section{'s' if section_count != 1 else ''}, "
-            f"{len(steps)} amplitude step{'s' if len(steps) != 1 else ''}"
-        )
-    if batch_count > 1:
-        return f"{title}  [batch {batch_number} of {batch_count}]"
-    return title
-
-
-def _draw_figure(
-    batch, draw, mappable, xlabel, ylabel, normalize, columns, panel_size,
-    equal_aspect, bias_points, show_bias_frequency, highlight_bias_amplitude,
-    title,
-):
-    """One figure, holding one batch of sweep sections."""
-    # Every artist below takes its size from the rcParams in force when it is
-    # created, so the whole figure is built inside the style.
-    with plt.rc_context(PLOT_STYLE):
-        fig, axes, panels = _panel_grid(len(batch), columns, panel_size)
-
-        directions_drawn = []
-        bias_trace_drawn = False
-        bias_frequency_drawn = False
-        for panel, (name, traces) in zip(panels, batch):
-            bias = bias_points.get(name)
-            for iteration, direction, sweep in traces:
-                at_bias_amplitude = (
-                    highlight_bias_amplitude and bias is not None and np.isclose(
-                        sweep["sweep_amplitude"], bias.amplitude,
-                        rtol=BIAS_AMPLITUDE_RTOL, atol=0.0,
-                    )
-                )
-                draw(
-                    panel,
-                    sweep,
-                    mappable.to_rgba(sweep["sweep_amplitude"]),
-                    DIRECTION_LINESTYLES.get(direction, FALLBACK_LINESTYLE),
-                    normalize,
-                    at_bias_amplitude,
-                )
-                bias_trace_drawn |= at_bias_amplitude
-                if direction not in directions_drawn:
-                    directions_drawn.append(direction)
-
-            centre_mhz = traces[0][2]["original_center_frequency"] / 1e6
-            if show_bias_frequency and bias is not None:
-                panel.axvline(
-                    (bias.frequency_hz - traces[0][2]["original_center_frequency"])
-                    / 1e3,
-                    color=BIAS_COLOUR,
-                    lw=2.0,
-                    ls="--",
-                    zorder=3,
-                )
-                bias_frequency_drawn = True
-            panel.set_title(f"{name}  {centre_mhz:.3f} MHz")
-            if equal_aspect:
-                square_axes(panel)
-
-        # Axis labels on the outer edge only: repeating them in every panel of
-        # a 40-resonator grid costs more room than the panels themselves. The
-        # x label goes on the lowest *visible* panel of each column, which is
-        # not the bottom row when the section count does not fill the grid.
-        for column in range(axes.shape[1]):
-            visible = [panel for panel in axes[:, column] if panel.get_visible()]
-            if visible:
-                visible[-1].set_xlabel(xlabel)
-        for panel in axes[:, 0]:
-            if panel.get_visible():
-                panel.set_ylabel(ylabel)
-
-        # One legend entry per direction rather than one per trace, and only
-        # when there is a distinction left to make. Outside the panels,
-        # because an IQ loop fills its axes and a legend inside would sit on
-        # top of the data.
-        handles = []
-        labels = []
-        if len(directions_drawn) > 1:
-            handles.extend([
-                Line2D([], [], color="0.3",
-                       ls=DIRECTION_LINESTYLES.get(direction, FALLBACK_LINESTYLE))
-                for direction in directions_drawn
-            ])
-            labels.extend(directions_drawn)
-        if bias_frequency_drawn:
-            handles.append(Line2D([], [], color=BIAS_COLOUR, lw=2.0, ls="--"))
-            labels.append("new bias frequency")
-        if bias_trace_drawn:
-            handles.append(Line2D([], [], color="0.3", lw=BIAS_TRACE_LINEWIDTH))
-            labels.append("trace at new bias amplitude")
-        if handles:
-            fig.legend(
-                handles, labels,
-                loc="outside lower center", ncols=len(handles),
-            )
-
-        amplitude_colorbar(fig, mappable, ax=axes, label="drive amp. [norm.]")
-
-        _titled(fig, title)
-        plt.show()
+def _legend(fig: plt.Figure, directions: list, bias_frequency: bool = False,
+            bias_amplitude: bool = False) -> None:
+    handles = []
+    if len(directions) > 1:
+        for direction in directions:
+            handles.append(Line2D([], [], color="0.3", label=direction,
+                                  ls=DIRECTION_LINESTYLES.get(direction, FALLBACK_LINESTYLE)))
+    if bias_frequency:
+        handles.append(Line2D([], [], color=BIAS_COLOUR, lw=2, ls="--",
+                              label="new bias frequency"))
+    if bias_amplitude:
+        handles.append(Line2D([], [], color="0.3", lw=BIAS_TRACE_LINEWIDTH,
+                              label="trace at new bias amplitude"))
+    if handles:
+        fig.legend(handles=handles, loc="outside lower center", ncols=len(handles))
 
 
 def plot_magnitude_panels(
-    ms_module_output,
-    names=None,
-    iterations=None,
-    directions=("upward", "downward"),
-    normalize=True,
-    ncols=None,
-    panel_size=(7.0, 5.0),
-    title=None,
-    batchlen=BATCH_SIZE,
-    show_bias_frequency=True,
-    highlight_bias_amplitude=True,
-    xlim_khz=None,
-):
-    """|S21| against frequency offset, a panel per resonator.
+    ms_module_output: dict, names=None, iterations=None,
+    directions=("upward", "downward"), normalize: bool = True,
+    ncols: int | None = None, panel_size: tuple = (7.0, 5.0),
+    title: str | None = None, batchlen: int | None = BATCH_SIZE,
+    show_bias_frequency: bool = True, highlight_bias_amplitude: bool = True,
+    xlim_khz: tuple | None = None, color_unit: str = "normalized",
+) -> None:
+    """Plot drive-referenced dB, or received dBm with normalize=False.
 
-    Args:
-        ms_module_output: one module's output from ``multisweep``, at whatever
-            sweep width was requested.
-        names: which sweep sections to draw. A name, a list of names, or
-            ``None`` for the whole array.
-        iterations: which amplitude steps to draw. A step number, a list of
-            them, or ``None`` for all of them. A sweep taken without an
-            amplitude schedule has only step 0.
-        directions: which frequency directions to draw, as a string or a list.
-            Pass ``"upward"`` for one direction only. Directions that were not
-            swept are skipped, so the default is safe on a single-direction
-            sweep.
-        normalize: subtract drive power from received power in dBm, using
-            the module's saved ``dac_scale_dbm``. This gives transmission in
-            dB relative to the board output, including the intervening chain.
-            Like the netanal plot's default, it preserves gain and loss.
-            False shows received power in dBm and needs no DAC scale.
-        ncols: panels per row, or ``None`` to let :func:`panels_per_row` pick
-            from how many there are.
-        panel_size: ``(width, height)`` of one panel, in inches.
-        title: overrides the figure title. The batch marker is still appended.
-        batchlen: resonators per figure; None uses one figure.
-        show_bias_frequency: mark each resonator's frequency from the catalog
-            in ``bias_report``. It has no effect until bias finding saved a
-            report on the multisweep.
-        highlight_bias_amplitude: draw thicker traces whose amplitude matches
-            the catalog in ``bias_report`` within a relative tolerance of
-            1e-6. It has no effect until bias finding saved a report.
-        xlim_khz: ``(low, high)`` frequency-offset range to show in every
-            panel, in kHz from the sweep centre; ``None`` shows each whole
-            sweep.
-
-    Raises:
-        KeyError: if a requested name was never swept.
-        ValueError: if the selection matches no sweeps, or normalization
-            lacks a finite DAC scale or a finite, positive drive amplitude.
+    names, iterations and directions accept one value or a list; None selects
+    all. iterations="bias" selects each resonator's step at its reported bias
+    amplitude (relative tolerance 1e-6); a missing report or unmatched amplitude
+    raises ValueError. batchlen=None puts all resonators in one figure. color_unit controls
+    only the colourbar: normalized DAC amplitude or drive power in dbm.
+    Bias annotations read the saved bias_report, when present.
     """
-    section_names(ms_module_output)  # Keep the module/container error explicit.
+    records = _collect_traces(ms_module_output, names, iterations, directions)
     dac_scale = ms_module_output.get("dac_scale_dbm")
     if normalize and (dac_scale is None or not np.isfinite(dac_scale)):
-        raise ValueError(
-            "Drive-referenced dB requires a finite dac_scale_dbm; "
-            "use normalize=False to plot received power in dBm."
-        )
+        raise ValueError("Drive-referenced dB requires a finite dac_scale_dbm; use normalize=False.")
+    colors = _colours(records, color_unit, dac_scale)
+    catalog = {}
+    report = ms_module_output.get("bias_report")
+    if report is not None and report.get("catalog") is not None:
+        for resonator in ResonatorCatalog.from_dict(report["catalog"]):
+            catalog[resonator.name] = resonator.bias
 
-    def draw(panel, sweep, colour, linestyle, normalize, highlight):
-        magnitude = convert_roc_to_dbm(np.abs(sweep["iq_counts"]))
-        if normalize:
-            drive = sweep["sweep_amplitude"]
-            if not np.isfinite(drive) or drive <= 0:
-                raise ValueError("Drive normalization requires a finite, positive amplitude.")
-            magnitude -= convert_dacunits_to_dbm(drive, dac_scale)
-        panel.plot(
-            offset_khz(sweep),
-            magnitude,
-            lw=BIAS_TRACE_LINEWIDTH if highlight else TRACE_LINEWIDTH,
-            color=colour,
-            ls=linestyle,
-            zorder=2 if highlight else 1,
-        )
-        if xlim_khz is not None:
-            panel.set_xlim(xlim_khz)
-
-    _plot_panels(
-        ms_module_output,
-        draw,
-        xlabel="$f - f_\\mathrm{centre}$ [kHz]",
-        ylabel="|S21| [dB, drive-referenced]" if normalize else "received power [dBm]",
-        what="magnitude",
-        names=names,
-        iterations=iterations,
-        directions=directions,
-        normalize=normalize,
-        ncols=ncols,
-        panel_size=panel_size,
-        title=title,
-        batchlen=batchlen,
-        show_bias_frequency=show_bias_frequency,
-        highlight_bias_amplitude=highlight_bias_amplitude,
-    )
+    names = list(records)
+    batch_size = batchlen or len(names)
+    columns = min(ncols or panels_per_row(min(batch_size, len(names))), len(names))
+    for start in range(0, len(names), batch_size):
+        batch = names[start:start + batch_size]
+        with plt.rc_context(PLOT_STYLE):
+            fig, axes, panels = _panel_grid(len(batch), columns, panel_size)
+            directions_drawn = []
+            frequency_marked = False
+            amplitude_marked = False
+            for index in range(len(batch)):
+                name = batch[index]
+                ax = panels[index]
+                bias = catalog.get(name)
+                for sweep in records[name]:
+                    amplitude = sweep["sweep_amplitude"]
+                    magnitude = convert_roc_to_dbm(np.abs(sweep["iq_counts"]))
+                    if normalize:
+                        if not np.isfinite(amplitude) or amplitude <= 0:
+                            raise ValueError("Drive normalization requires a finite, positive amplitude.")
+                        magnitude -= convert_dacunits_to_dbm(amplitude, dac_scale)
+                    value = amplitude
+                    if color_unit == "dbm":
+                        value = convert_dacunits_to_dbm(amplitude, dac_scale)
+                    highlight = (highlight_bias_amplitude and bias is not None
+                                 and np.isclose(amplitude, bias.amplitude,
+                                                rtol=BIAS_AMPLITUDE_RTOL, atol=0))
+                    direction = sweep["sweep_direction"]
+                    ax.plot(offset_khz(sweep), magnitude, color=colors.to_rgba(value),
+                            ls=DIRECTION_LINESTYLES.get(direction, FALLBACK_LINESTYLE),
+                            lw=BIAS_TRACE_LINEWIDTH if highlight else TRACE_LINEWIDTH,
+                            zorder=2 if highlight else 1)
+                    amplitude_marked |= highlight
+                    if direction not in directions_drawn:
+                        directions_drawn.append(direction)
+                center = records[name][0]["original_center_frequency"]
+                if show_bias_frequency and bias is not None:
+                    ax.axvline((bias.frequency_hz - center) / 1e3,
+                               color=BIAS_COLOUR, lw=2, ls="--", zorder=3)
+                    frequency_marked = True
+                ax.set_title(f"{name}  {center / 1e6:.3f} MHz")
+                ax.set_xlabel("$f - f_\\mathrm{centre}$ [kHz]")
+                ax.set_ylabel("|S21| [dB, drive-referenced]" if normalize else "received power [dBm]")
+                if xlim_khz is not None:
+                    ax.set_xlim(xlim_khz)
+            _legend(fig, directions_drawn, frequency_marked, amplitude_marked)
+            if color_unit == "dbm":
+                fig.colorbar(colors, ax=axes, label="Sweep drive power [dBm]")
+            else:
+                amplitude_colorbar(fig, colors, ax=axes, label="Sweep drive amplitude [normalized DAC units]")
+            _titled(fig, _filename(ms_module_output, title))
+            plt.show()
 
 
 def plot_iq_panels(
-    ms_module_output,
-    names=None,
-    iterations=None,
-    directions=("upward", "downward"),
-    normalize=True,
-    ncols=None,
-    panel_size=(6.0, 6.0),
-    title=None,
-    batchlen=BATCH_SIZE,
-):
-    """Plot IQ loops with equal axis scales, one panel per resonator.
+    ms_module_output: dict, names=None, iterations=None,
+    directions=("upward", "downward"), normalize: bool = True,
+    ncols: int | None = None, panel_size: tuple = (6.0, 6.0),
+    title: str | None = None, batchlen: int | None = BATCH_SIZE,
+    color_unit: str = "normalized",
+) -> None:
+    """Plot IQ loops in counts, divided by DAC amplitude if normalize=True.
 
-    Selection and layout arguments match ``plot_magnitude_panels``. Normalization
-    divides readout counts by the drive's DAC fraction and needs no DAC power
-    scale. The default panels are square.
+    Selection, batching and colour options match plot_magnitude_panels,
+    including iterations="bias" for each resonator's reported bias amplitude.
     """
-
-    def draw(panel, sweep, colour, linestyle, normalize, highlight):
-        iq = sweep_iq(sweep, normalize)
-        panel.plot(iq.real, iq.imag, lw=TRACE_LINEWIDTH,
-                   color=colour, ls=linestyle)
-
-    _plot_panels(
-        ms_module_output,
-        draw,
-        xlabel="I [counts / DAC amplitude]" if normalize else "I [counts]",
-        ylabel="Q [counts / DAC amplitude]" if normalize else "Q [counts]",
-        what="IQ",
-        names=names,
-        iterations=iterations,
-        directions=directions,
-        normalize=normalize,
-        ncols=ncols,
-        panel_size=panel_size,
-        title=title,
-        batchlen=batchlen,
-        equal_aspect=True,
-    )
+    records = _collect_traces(ms_module_output, names, iterations, directions)
+    dac_scale = ms_module_output.get("dac_scale_dbm")
+    colors = _colours(records, color_unit, dac_scale)
+    names = list(records)
+    batch_size = batchlen or len(names)
+    columns = min(ncols or panels_per_row(min(batch_size, len(names))), len(names))
+    for start in range(0, len(names), batch_size):
+        batch = names[start:start + batch_size]
+        with plt.rc_context(PLOT_STYLE):
+            fig, axes, panels = _panel_grid(len(batch), columns, panel_size)
+            directions_drawn = []
+            for index in range(len(batch)):
+                name = batch[index]
+                ax = panels[index]
+                for sweep in records[name]:
+                    iq = sweep_iq(sweep, normalize)
+                    value = sweep["sweep_amplitude"]
+                    if color_unit == "dbm":
+                        value = convert_dacunits_to_dbm(value, dac_scale)
+                    direction = sweep["sweep_direction"]
+                    ax.plot(iq.real, iq.imag, color=colors.to_rgba(value),
+                            ls=DIRECTION_LINESTYLES.get(direction, FALLBACK_LINESTYLE),
+                            lw=TRACE_LINEWIDTH)
+                    if direction not in directions_drawn:
+                        directions_drawn.append(direction)
+                center = records[name][0]["original_center_frequency"]
+                ax.set_title(f"{name}  {center / 1e6:.3f} MHz")
+                units = "counts / DAC amplitude" if normalize else "counts"
+                ax.set_xlabel(f"I [{units}]", labelpad=28)
+                ax.set_ylabel(f"Q [{units}]")
+                square_axes(ax)
+            _legend(fig, directions_drawn)
+            if color_unit == "dbm":
+                fig.colorbar(colors, ax=axes, label="Sweep drive power [dBm]")
+            else:
+                amplitude_colorbar(fig, colors, ax=axes, label="Sweep drive amplitude [normalized DAC units]")
+            _titled(fig, _filename(ms_module_output, title))
+            plt.show()

@@ -617,8 +617,23 @@ For complete magnitude and IQ figures, use `plot_magnitude_panels()` and
 `plot_iq_panels()` from
 [`example_plotting_multisweep.py`](example_plotting_multisweep.py). They handle
 amplitude colours, sweep directions, normalization, and panel layout.
-`names=` selects resonators and `iterations=` selects amplitude steps. The
-examples below stay deliberately simple so that the result structure is clear.
+`names=` selects resonators, `iterations=` selects amplitude steps, and
+`directions="upward"` selects a sweep direction. After bias finding, use
+`iterations="bias"` to select each resonator's own step at the amplitude in
+`bias_report`. This works for magnitude and IQ panels and requires a measured
+amplitude matching within relative tolerance 1e-6; it raises an error if no
+match exists, rather than displaying a nearby drive as the bias sweep. Use `batchlen=50` (the default)
+to split large arrays, or `batchlen=None` for one figure. Figure titles use the
+saved filename, with "Unsaved multisweep" for measurements without a file path;
+`title=` overrides this.
+
+Both plotters accept `color_unit="normalized"` (the default, logarithmic for
+positive DAC amplitudes) or `color_unit="dbm"` (linear drive power, requiring
+`dac_scale_dbm`). Colours span only the 0.15–0.85 portion of `gnuplot` to avoid
+its dark and pale endpoints. Every batch uses the same colour scale. To
+customize the plots, edit the trace loop inside the relevant plotting function.
+
+The examples below stay deliberately simple so that the result structure is clear.
 
 ```python
 import example_plotting_multisweep as msplots
@@ -768,6 +783,13 @@ except ValueError as e:
 `fit_sweeps()` takes one module's result and adds model results under each
 selected section's `fits` key. The example fit plotter overlays those results
 on the measured data; a failed fit shows its reason in the panel.
+Magnitude panels use drive-referenced transmission in dB, matching the
+multisweep plotter. Pass `normalize=False` for received power in dBm when the
+DAC scale is unavailable. Circle fits use raw IQ counts. If the skewed fit was
+made with `fit_sweeps(normalize=False)`, pass `skewed_normalized=False` to the
+plotter too: that fitter setting is not stored in the sweep's fit dictionary.
+The fit plotter uses the saved filename as the figure title (`title=` overrides
+it), or "Unsaved multisweep" if there is no saved path.
 
 ```python
 from rfmux.tuning import fit_sweeps

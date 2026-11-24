@@ -178,6 +178,13 @@ sweep. Trace arrays are not repeated in the search result.
 Below we plot the measured magnitude and phase across the band.
 These cells show the plotting steps
 directly; reusable versions are in `example_plotting_netanal.py`.
+Pass one module's output to these functions, for example
+`naplots.plot_netanal(na_module_output)` after importing the module as `naplots`.
+`plot_resonance_search(na_module_output)` shows the saved search, and
+`plot_candidate_details(na_module_output, batchlen=50)` splits candidate panels
+into batches (`batchlen=None` uses one figure). All three use the saved filename
+as the figure title, or "Unsaved network analysis" without a file path;
+`title=` overrides it.
 
 ```python
 fig, (magnitude_panel, phase_panel) = plt.subplots(

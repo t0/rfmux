@@ -162,7 +162,7 @@ This looks successful: each resonator is bifurcated at the higher amplitudes, an
 We can take a closer look at the sweep at the chosen amplitude:
 
 ```python
-biasplots.plot_bias_points(bifurcation_multisweep_module_outputs, ncols=2)
+msplots.plot_magnitude_panels(bifurcation_multisweep_module_outputs, iterations="bias", ncols=2)
 ```
 
 These all look reasonable, but we can probably refine things a bit more.
@@ -204,8 +204,10 @@ These look pretty good, but we can get a cross check by fitting each one.
 
 ```python
 import matplotlib.pyplot as plt
+import numpy as np
 import example_plotting_fits as fitplots
-from rfmux.tuning import fit_sweeps
+from rfmux.tuning import fit_sweeps, nonlinear_model_iq
+from rfmux.core.transferfunctions import convert_roc_to_dbm, convert_dacunits_to_dbm
 
 fit_sweeps(refined_multisweep_module_outputs, models=("nonlinear",),
            directions="upward")
@@ -216,9 +218,16 @@ fig, axes = plt.subplots(1, len(refined_bias_report.findings),
 for panel, finding in zip(axes.flat, refined_bias_report.findings):
     entry = refined_multisweep_module_outputs["results"][finding.iteration]["upward"][finding.name]
     fit_results = entry['fits']['nonlinear']
-    failure = fitplots.draw_measured_and_model(
-        panel, entry, "nonlinear", "magnitude", "0.55", "firebrick", 25,
+    drive_dbm = convert_dacunits_to_dbm(
+        entry["sweep_amplitude"], refined_multisweep_module_outputs["dac_scale_dbm"],
     )
+    magnitude_db = convert_roc_to_dbm(np.abs(entry["iq_counts"])) - drive_dbm
+    panel.plot(fitplots.offset_khz(entry), magnitude_db, ".", color="0.55")
+    failure = fit_results.get("failed_because")
+    if failure is None:
+        frequencies, curve = fitplots.model_on_a_finer_grid(nonlinear_model_iq, entry)
+        model_db = convert_roc_to_dbm(np.abs(curve)) - drive_dbm
+        panel.plot(fitplots.offset_khz(entry, frequencies), model_db, color="firebrick")
 
     panel.axvline((finding.frequency_hz - entry["original_center_frequency"]) / 1e3,
                   color="royalblue", label="bias frequency")
@@ -226,7 +235,7 @@ for panel, finding in zip(axes.flat, refined_bias_report.findings):
     detail = failure or (f"a = {a:.3f}" if a is not None else "no fit parameter a")
     panel.set_title(f"{finding.name}: step {finding.iteration}, {detail}")
     panel.set_xlabel("frequency from sweep centre [kHz]")
-    panel.set_ylabel("magnitude [dB, normalized]")
+    panel.set_ylabel("|S21| [dB, drive-referenced]")
     panel.set_xlim(-10, 10)
 axes.flat[0].legend()
 plt.show()
@@ -239,7 +248,7 @@ the panel shows a failure reason if the fit does not pass. Let's inspect the
 chosen bias points on the measured sweeps:
 
 ```python
-biasplots.plot_bias_points(refined_multisweep_module_outputs, ncols=2)
+msplots.plot_magnitude_panels(refined_multisweep_module_outputs, iterations="bias", ncols=2)
 
 ```
 
@@ -317,7 +326,7 @@ confirmation_multisweep_module_outputs = confirmation_multisweep[module_id]
 confirmation_bias_report = find_bias_points(confirmation_multisweep_module_outputs)
 
 msplots.plot_magnitude_panels(confirmation_multisweep_module_outputs, ncols=4)
-biasplots.plot_bias_points(confirmation_multisweep_module_outputs, ncols=2)
+msplots.plot_magnitude_panels(confirmation_multisweep_module_outputs, iterations="bias", ncols=2)
 ```
 
 <!-- #region -->
@@ -468,17 +477,11 @@ noisy_multisweep = await crs.multisweep(
 )
 noisy_multisweep_module_outputs = noisy_multisweep[module_id]
 msplots.plot_magnitude_panels(noisy_multisweep_module_outputs, ncols=2)
-
-fit_sweeps(noisy_multisweep_module_outputs, models=("nonlinear",))
-fitplots.plot_fitted_parameters(
-    noisy_multisweep_module_outputs, model="nonlinear", parameters="a",
-)
 ```
 
 Run the bias finder on the same measurement with the noise gate disabled, with its default factor
 of 50, and with a stronger factor of 150. Larger factors make bifurcation detection less
-sensitive. The fitted nonlinearity parameter `a` above offers another view of
-the amplitude ladder.
+sensitive.
 
 ```python
 noise_gate_factor = 0  # disable the noise gate entirely
@@ -487,7 +490,7 @@ report = find_bias_points(noisy_multisweep_module_outputs, noise_gate_factor=noi
 biasplots.plot_bifurcation_checks(noisy_multisweep_module_outputs,
                                     title=f"Noise gate factor {noise_gate_factor:g}")
 msplots.plot_magnitude_panels(noisy_multisweep_module_outputs, ncols=4)
-biasplots.plot_bias_points(noisy_multisweep_module_outputs,
+msplots.plot_magnitude_panels(noisy_multisweep_module_outputs, iterations="bias",
                             xlim_khz=(-15, 15),
                             title=f"Noise gate factor {noise_gate_factor:g}")
 ```
@@ -505,7 +508,7 @@ report = find_bias_points(noisy_multisweep_module_outputs, noise_gate_factor=noi
 biasplots.plot_bifurcation_checks(noisy_multisweep_module_outputs,
                                     title=f"Noise gate factor {noise_gate_factor:g}")
 msplots.plot_magnitude_panels(noisy_multisweep_module_outputs, ncols=4)
-biasplots.plot_bias_points(noisy_multisweep_module_outputs,
+msplots.plot_magnitude_panels(noisy_multisweep_module_outputs, iterations="bias",
                             xlim_khz=(-15, 15),
                             title=f"Noise gate factor {noise_gate_factor:g}")
 ```
@@ -523,7 +526,7 @@ report = find_bias_points(noisy_multisweep_module_outputs, noise_gate_factor=noi
 biasplots.plot_bifurcation_checks(noisy_multisweep_module_outputs,
                                     title=f"Noise gate factor {noise_gate_factor:g}")
 msplots.plot_magnitude_panels(noisy_multisweep_module_outputs, ncols=4)
-biasplots.plot_bias_points(noisy_multisweep_module_outputs,
+msplots.plot_magnitude_panels(noisy_multisweep_module_outputs, iterations="bias",
                             xlim_khz=(-15, 15),
                             title=f"Noise gate factor {noise_gate_factor:g}")
 ```

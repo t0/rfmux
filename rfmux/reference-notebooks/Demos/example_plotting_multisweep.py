@@ -105,8 +105,8 @@ def amplitude_mappable(amplitudes, cmap=AMPLITUDE_CMAP):
     """
     low, high = min(amplitudes), max(amplitudes)
     if high <= low:
-        # One amplitude, or several identical ones: nothing to grade, so widen
-        # the range slightly and let every trace land mid-scale.
+        # Widen the range for identical amplitudes so their colours map near
+        # the centre of the colour scale.
         low, high = low * 0.9, high * 1.1
     norm = LogNorm(vmin=low, vmax=high) if low > 0 else Normalize(vmin=low, vmax=high)
     return plt.cm.ScalarMappable(norm=norm, cmap=cmap)
@@ -134,9 +134,8 @@ def section_names(ms_module_output):
         raise TypeError(
             "Expected one module's multisweep output — the value of "
             "multisweep_output[module_id] — rather than the whole output "
-            f"keyed by module identifier. Got {keys}. If there is only one "
-            "module in play, multisweep_output[list(multisweep_output)[0]] "
-            "is the thing to pass."
+            f"keyed by module identifier. Got {keys}. If the output contains "
+            "only one module, pass multisweep_output[list(multisweep_output)[0]]."
         ) from None
 
     for by_direction in iterations.values():

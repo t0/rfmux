@@ -230,9 +230,8 @@ def _section_names(ms_module_output):
         raise TypeError(
             "Expected one module's multisweep output — the value of "
             "multisweep_output[module_id] — rather than the whole output "
-            f"keyed by module identifier. Got {keys}. If there is only one "
-            "module in play, multisweep_output[list(multisweep_output)[0]] "
-            "is the thing to pass."
+            f"keyed by module identifier. Got {keys}. If the output contains "
+            "only one module, pass multisweep_output[list(multisweep_output)[0]]."
         ) from None
 
     for by_direction in iterations.values():

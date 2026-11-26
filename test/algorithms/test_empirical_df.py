@@ -1,4 +1,4 @@
-"""Calibrating the tones a module is already playing.
+"""Calibrating the module's currently configured tones.
 
 A MockCRS session over tuber RPC only: the sweep reads samples by RPC and
 no stream is started, so this stays out of the acquisition tier.
@@ -31,7 +31,7 @@ def biased_board():
 
 
 async def _tones(crs, channels):
-    """``{channel: (absolute frequency, amplitude)}`` as the board plays it."""
+    """``{channel: (absolute frequency, amplitude)}`` read from the board."""
     nco = await crs.get_nco_frequency(module=MODULE)
     return {c: (nco + await crs.get_frequency(channel=c, module=MODULE),
                 await crs.get_amplitude(channel=c, module=MODULE))
@@ -39,7 +39,7 @@ async def _tones(crs, channels):
 
 
 @pytest.mark.asyncio
-async def test_the_playing_tones_come_back_calibrated_and_where_they_were(
+async def test_the_configured_tones_come_back_calibrated_and_where_they_were(
         biased_board, tmp_path, monkeypatch):
     crs = biased_board
     await crs.resolve()

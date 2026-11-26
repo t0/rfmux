@@ -19,8 +19,8 @@ Run this notebook from top to bottom to generate an unbiased mock array, find
 its resonances, measure narrow sweeps around each resonance, step the drive amplitude through
 bifurcation, select operating points, program the tones, and acquire slow-stream
 and PFB noise. The measurements
-use the CRS API; analysis uses `rfmux.tuning`, and a `ResonatorCatalog` carries
-the named resonators, channels, amplitudes, and frequencies between steps.
+use the CRS API; analysis uses `rfmux.tuning`, and a `ResonatorCatalog` stores
+the named resonators, channels, amplitudes, and frequencies used in each step.
 
 Measurements use `rfmux.tuning.store` and are saved by default. The processing
 steps add their results to those measurement dictionaries in place and update
@@ -420,9 +420,10 @@ plt.show()
 ## 6. Apply the bias catalog
 
 `crs.apply_bias()` programs each catalog resonator's frequency and amplitude
-on its assigned channel. It uses the catalog's module and moves the NCO only
-if the current setting cannot carry the tones. It does not select operating
-points: that was analysis in section 5.
+on its assigned channel. It uses the catalog's module and moves the NCO if
+a tone falls outside its allowed band or the NCO is off the tone grid, provided
+`allow_nco_reset=True` (the default). It does not select operating points;
+those were selected in section 5.
 
 ```python
 bias_path = await crs.apply_bias(bias_report.catalog, save=True)

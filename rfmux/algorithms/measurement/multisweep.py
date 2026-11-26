@@ -30,11 +30,11 @@ from ...tuning.sweep_results import DIRECTIONS, merge_modules, pack_multisweep
 
 @dataclass(frozen=True, slots=True)
 class _SweepTarget:
-    """One resonator's worth of "what to sweep", normalized.
+    """Normalized sweep parameters for one resonator.
 
     The two ways of asking for a sweep — a catalog, or a bare
     ``center_frequencies`` list — are resolved into a list of these at the top
-    of the macro, so the measurement body below has exactly one thing to walk.
+    of the macro, so the measurement loop uses a single target representation.
 
     No amplitude: a target is *what* is swept, and it is swept once per step of
     the amplitude schedule. Each pass's amplitude arrives beside the targets,
@@ -130,7 +130,7 @@ def _resolve_sweep_targets(
                 raise ValueError("Sweep centers must be positive finite frequencies.")
         # Sections come out in bias-frequency order, matching catalog iteration
         # and `names()`, so a sweep result tabulates the same way the array
-        # does. The channel each one is measured on rides along on the target.
+        # does. Each target stores its measurement channel.
         return [
             _SweepTarget(
                 name=r.name,
@@ -279,9 +279,9 @@ async def _measure_sweep(
     Return ``{name: entry}``. ``report_progress`` receives a fraction from
     zero to one for this sweep; the caller converts it to overall progress.
     """
-    # Only silence channels included in this sweep. Other active tones can
-    # interfere with the measurement; call crs.clear_channels(module=...) first
-    # when the measurement requires a quiet module.
+    # Only set amplitudes to zero for channels included in this sweep.
+    # Other active tones can interfere; call crs.clear_channels(module=...) first
+    # when the measurement requires no other active tones.
     swept_channels = {t.channel for t in targets}
 
     # --- Generate sweep frequencies ---
@@ -335,14 +335,14 @@ async def _measure_sweep(
         for region in nco_regions
     ]
 
-    async def silence() -> None:
+    async def zero_swept_amplitudes() -> None:
         async with crs.tuber_context() as ctx:
             for channel in sorted(swept_channels):
                 ctx.set_amplitude(0, channel=channel, module=module)
             await ctx()
 
     try:
-        await silence()
+        await zero_swept_amplitudes()
         # --- Measurement Loop ---
         total_nco_regions = len(nco_regions)
 
@@ -437,7 +437,7 @@ async def _measure_sweep(
         return results
     finally:
         try:
-            await silence()
+            await zero_swept_amplitudes()
         except Exception as exc:
             warnings.warn(f"Hardware cleanup failed for module {module}: {exc}")
 
@@ -726,8 +726,8 @@ async def multisweep(
 
     # --- The sweeps: step outer, direction inner ----------------------------
     #
-    # Each step's up-and-down pair is measured together and the amplitude
-    # marches monotonically, which is what a bifurcation walk wants.
+    # Measure all requested directions at each amplitude step before advancing
+    # to the next step in the supplied schedule.
     total = len(steps) * len(directions)
     completed = 0
     results: dict[int, dict[str, dict]] = {}

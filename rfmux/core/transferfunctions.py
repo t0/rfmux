@@ -68,7 +68,7 @@ BASE_FREQUENCY = COMB_SAMPLING_FREQ / 256 / 2**12
 # willing to place tones and still call the result trustworthy. It lives here,
 # in one place, so that a catalog which fits the sweep also fits the bias
 # applier -- two algorithms disagreeing about how wide a region may be is a
-# catalog that can be measured and then not played back.
+# catalog that can be measured and then not applied.
 ALLOWED_NCO_BANDWIDTH_HZ = 500e6
 
 # ────────────────── Cable Delay Compensation Functions ───────────────────

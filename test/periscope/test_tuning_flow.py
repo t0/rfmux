@@ -367,7 +367,7 @@ def test_the_worker_sweeps_a_copy_of_the_catalog(board, qt_app):
 
 
 def test_a_finished_sweep_puts_its_progress_report_away(board, qt_app):
-    """The progress group reports a sweep in flight; a sweep that has landed
+    """The progress group reports a sweep in progress; a completed sweep
     is reported by the plots."""
     _, crs, catalog = board
     panel, errors, _, _, _ = _run_multisweep(crs, catalog, qt_app)
@@ -1150,7 +1150,7 @@ def test_a_saved_netanal_loads_back_into_a_panel(board, qt_app, output_directory
 
 def test_a_saved_multisweep_loads_back_into_a_panel(board, qt_app, output_directory):
     """A file Periscope wrote opens as the measurement it holds: the driver's
-    block, the catalog it swept, and the amplitudes the schedule walked."""
+    block, the catalog it swept, and the amplitudes specified by the schedule."""
     _, crs, catalog = board
     panel, errors, _, _, _ = _run_multisweep(
         crs, catalog, qt_app, amp=AmplitudeSchedule.multiplicative(0.5, 2.0, 2))
@@ -1428,7 +1428,7 @@ def _fitted_sweeps(panel):
 
 
 def test_run_fit_writes_its_fits_into_the_sweeps_the_panel_holds(board, qt_app):
-    """The fits land in the block the panel is already drawing from, which is
+    """The fits are stored in the block the panel is already drawing from, which is
     what makes them appear without the panel being told anything."""
     _, crs, catalog = board
     panel, errors, _, _, _ = _run_multisweep(crs, catalog, qt_app)
@@ -2125,7 +2125,7 @@ def test_the_panel_adopts_the_catalog_the_report_hands_back(board, qt_app, swept
 def test_the_bias_point_is_a_step_of_the_schedule_at_a_measured_frequency(
         board, qt_app, swept_container):
     """Both halves of the choice come off the sweeps: the amplitude is one the
-    schedule walked, and the frequency is inside the sweep it was read from."""
+    schedule specified, and the frequency is inside the sweep it was read from."""
     panel = _panel_showing(swept_container, board)
 
     _find_bias(panel, qt_app)
@@ -2629,9 +2629,9 @@ def test_apply_bias_puts_every_tone_where_the_panels_catalog_says(board, qt_app,
 
     nco = loop.run_until_complete(crs.get_nco_frequency(module=catalog.module))
     for resonator in panel.catalog:
-        played = nco + loop.run_until_complete(crs.get_frequency(
+        configured = nco + loop.run_until_complete(crs.get_frequency(
             channel=resonator.channel, module=catalog.module))
-        assert played == pytest.approx(resonator.bias.frequency_hz, abs=1.0)
+        assert configured == pytest.approx(resonator.bias.frequency_hz, abs=1.0)
         assert loop.run_until_complete(crs.get_amplitude(
             channel=resonator.channel, module=catalog.module)) == \
             pytest.approx(resonator.bias.amplitude)
@@ -2837,7 +2837,7 @@ def test_only_the_step_the_resonator_is_biased_at_is_drawn(board, qt_app,
         directions = len(measured[panel._bias_by_name()[name].iteration])
         # The arc speed and the two components it is made of, each direction.
         assert len(curves) == 3 * directions
-        assert len(measured) > 1, "the schedule walked more than one step"
+        assert len(measured) > 1, "the schedule specified more than one step"
 
 
 def test_the_bias_frequency_tab_is_empty_until_a_bias_is_found(board, qt_app,
@@ -3023,8 +3023,7 @@ def test_the_panel_reads_the_dac_scale_the_measurement_recorded(
 
 def test_a_normalized_grid_curve_is_the_sweep_over_its_own_drive(
         board, qt_app, swept_container):
-    """Each trace against the amplitude it was taken at, so the ladder lands
-    on one axis."""
+    """Normalize each trace by its measurement amplitude for comparison."""
     panel = _panel_showing(swept_container, board)
     panel.normalize_traces = True
     panel.unit_mode = "counts"

@@ -1074,7 +1074,7 @@ async def test_an_nco_moved_since_the_bias_is_said():
 async def test_the_rows_take_the_nco_from_the_board(tmp_path):
     """The sweeps a row comes from say nothing about the NCO -- a
     multisweep retunes it across a wide array, and a catalog holds none --
-    so the capture records the one the board is playing for these pulses."""
+    so the capture records the current NCO frequency used for this capture."""
     class _Nco:
         async def get_nco_frequency(self, module=None):
             return 1.0e9 + 1e6 * module

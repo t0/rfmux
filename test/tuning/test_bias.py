@@ -373,7 +373,7 @@ def test_a_jump_that_straddles_two_samples_is_still_a_jump():
     speed = np.zeros(40)
     speed[20] = 1.0  # crossed in one sample
     straddled = np.zeros(40)
-    straddled[20:22] = [0.5, 1.0]  # a sample landed partway across
+    straddled[20:22] = [0.5, 1.0]  # an intermediate sample value
 
     for trace in (speed, straddled):
         jumps = np.diff(trace)
@@ -528,7 +528,7 @@ def test_the_magnitude_comparison_is_blind_to_a_phase_difference():
 def test_the_hysteresis_default_is_the_magnitude_comparison():
     """Which of the two is the default is a decision rather than an accident,
     so it is pinned here. The phase-rotated step above is the one case where
-    the two comparisons disagree loudly, which makes it the one that can tell
+    the two comparisons differ substantially, which makes it the one that can tell
     which was run."""
     step = a_step(a=0.0, directions=("upward", "downward"))
     step["downward"]["iq_counts"] = step["downward"]["iq_counts"] * np.exp(0.3j)
@@ -895,7 +895,7 @@ def test_the_bias_point_carries_the_calibration_measured_at_it():
     assert bias.bifurcated_at == pytest.approx(finding.bifurcated_at)
 
 
-def test_the_calibration_belongs_to_the_tone_that_will_be_played():
+def test_the_calibration_belongs_to_the_tone_that_will_be_generated():
     """Quantized first, then differentiated: the derivatives are the ones at
     the frequency the hardware will actually put the tone on."""
     report = find_bias_points(a_schedule())
@@ -1005,8 +1005,7 @@ def test_identity_and_channels_survive_the_new_catalog():
 
 
 def test_the_separation_rule_survives_the_new_catalog_too():
-    """It rides in the snapshot like everything else, so the array comes back
-    under the rule it was built under rather than under no rule at all."""
+    """The snapshot preserves the catalog's minimum-separation rule."""
     catalog = a_catalog(min_separation_hz=1e3)
 
     report = find_bias_points(a_schedule(catalog=catalog))
@@ -1071,7 +1070,7 @@ def test_the_recorded_catalog_is_what_the_findings_are_counted_from():
     """Which side drives the iteration, pinned. multisweep cannot produce a
     sweep holding a section its catalog does not name — the sections come from
     the catalog — so this is a doctored file, and the point of it is that the
-    catalog is what is walked and the sections are what get looked up."""
+    catalog determines the iteration order and the sections are what get looked up."""
     sweeps = a_schedule()
     sweeps["call_params"]["catalog"] = a_catalog_of_one().to_dict()
 
@@ -1230,8 +1229,7 @@ def test_a_believable_distance_leaves_the_measured_peak_alone():
 
 
 def test_only_the_first_concern_is_reported():
-    """A resonator whose sweeps never bifurcated has a bigger problem than one
-    whose tone landed off centre, and hearing about both at once helps nobody."""
+    """Report missing bifurcation before an off-centre bias frequency."""
     sweeps = with_the_sweep_centre_moved(
         a_schedule((0.0, 0.0, 0.0)), "R0001", -20e3
     )

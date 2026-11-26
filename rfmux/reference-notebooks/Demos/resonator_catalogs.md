@@ -16,10 +16,9 @@ jupyter:
 # Resonator catalogs
 
 A `rfmux.core.resonators.ResonatorCatalog` records the detectors in one module:
-their names, hardware channels, and bias points. The catalog carries a name of
-its own as well, so a saved one says which array it holds. Save it to keep your
-tuning settings, then load it when you’re ready to continue working with this
-array.
+their names, hardware channels, and bias points. The catalog also stores a
+name that identifies the array. Save it to keep your tuning settings, then
+load it when you’re ready to continue working with this array.
 
 This notebook starts from a biased mock array and builds a catalog of its tones.
 Everything here runs without hardware or bundled measurement files.
@@ -170,12 +169,9 @@ restores its names.
 
 ### Name the catalog
 
-The catalog has a name of its own, separate from the names of the resonators in
-it. Use it for bookkeeping: which array, which wafer, which cooldown. It
-defaults to the module the catalog is on, which is all the catalog knows about
-itself, and it travels with the catalog into `to_dict()`, so a file you open
-months later says what it holds. Nothing keys off it, so name it whatever you
-will recognize.
+The catalog name is separate from its resonator names. Use it to identify
+the array, wafer, or cooldown. It defaults to `"module <module>"` and is
+preserved by `to_dict()`. The name is descriptive metadata, not a lookup key.
 
 ```python
 print(f"default: {named_catalog.name}")
@@ -190,8 +186,8 @@ print(f"named  : {array_catalog.name}")
 print(array_catalog)
 ```
 
-Mind the two neighbours: `catalog.name` is the catalog, and `catalog.names()`
-is the resonators in it.
+Distinguish `catalog.name`, the catalog name, from `catalog.names()`,
+which returns the resonator names.
 
 ### Read catalog entries
 

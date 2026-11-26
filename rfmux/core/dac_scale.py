@@ -41,8 +41,7 @@ QUANTIZATION_PEAK_FRACTION = 0.01
 
 
 def comb_peak_fraction(amplitudes: Iterable[float]) -> float:
-    """Return the estimated peak of tones that play together, as a fraction of
-    DAC full scale.
+    """Return the estimated peak of simultaneous tones in DAC full-scale units.
 
     With random phases, the RMS is sqrt(sum(a**2) / 2) and the peak is about
     CREST_FACTOR times the RMS. The sum of the amplitudes is the largest
@@ -57,8 +56,8 @@ def comb_drive_issues(combs: Iterable[Iterable[float]],
                       ) -> list[tuple[str, str]]:
     """Return ``(kind, message)`` for each problem of the drive.
 
-    *combs* is the normalized amplitudes of the tones that play together, one
-    collection for each step. *kind* is ``"clipping"`` if a step can go above
+    *combs* contains normalized amplitudes for simultaneous tones,
+    one collection per step. *kind* is ``"clipping"`` if a step can go above
     full scale, or ``"quantization"`` if a step stays far below it. The message
     tells how to change the DAC scale, if *dac_scale_dbm* (at the output)
     permits a change in the data-sheet range.

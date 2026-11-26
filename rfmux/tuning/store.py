@@ -50,8 +50,8 @@ SESSION_PREFIX = "ipy_session_"
 DEFAULT_DIRECTORY = "~/rfmux_data"
 
 
-# Session-lifetime overrides. None means "nobody has said", which is what sends
-# the resolution below on to the environment and then the config file.
+# Session-lifetime overrides. None means no session override is set;
+# resolve the value from the environment and then the config file.
 _output_directory: Path | None = None
 _autosave: bool | None = None
 _created_by: str | None = None
@@ -107,7 +107,7 @@ def session_directory(*, create: bool = True) -> Path:
 
 
 def autosave_enabled() -> bool:
-    """Do measurements save themselves when no ``save=`` says otherwise?
+    """Return whether autosave is enabled.
 
     Resolved like :func:`output_directory`: :func:`set_autosave`, then
     ``$RFMUX_AUTOSAVE``, then ``store.autosave`` in your config file, then on.
@@ -135,8 +135,8 @@ def set_autosave(enabled: bool | None) -> None:
 def set_created_by(who: str | None) -> None:
     """Declare what is driving these measurements, for ``file_metadata``.
 
-    Detected as ``"ipython"`` or ``"script"`` if nobody says. Periscope and the
-    CLI name themselves, so a file found later says which tool made it.
+    Defaults to ``"ipython"`` or ``"script"`` when not explicitly set.
+    Periscope and the CLI set their names to identify the tool in saved files.
     """
     global _created_by
     _created_by = who

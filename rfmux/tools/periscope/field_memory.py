@@ -103,9 +103,8 @@ def remember_fields(dialog: QtWidgets.QDialog, *, name: str = "",
                     skip: Iterable[str] = (), restore: bool = True) -> None:
     """Restore this dialog's fields now, and save them again on OK.
 
-    Saving hangs off ``accepted`` rather than ``accept()`` so that a dialog
-    overriding ``accept()`` for its own validation still saves, and a
-    cancelled dialog still does not.
+    Connect saving to the ``accepted`` signal so dialogs with custom
+    ``accept()`` validation still save. Cancelled dialogs do not save.
 
     ``restore=False`` for a dialog opened on values the caller supplied: those
     win over what was typed last time, but are still what gets remembered.

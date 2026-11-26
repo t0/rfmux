@@ -8,7 +8,7 @@ jupyter:
       format_version: '1.3'
       jupytext_version: 1.19.5
   kernelspec:
-    display_name: rfmux-tuning
+    display_name: Python 3 (ipykernel)
     language: python
     name: python3
 ---
@@ -92,7 +92,7 @@ MODULE = 1
 OUTPUT_DIR = store.session_directory()
 print(f"results: {OUTPUT_DIR}")
 
-# The band the simulated array lives in.
+# The simulated array's frequency band.
 FMIN, FMAX = 0.6e9, 1.0e9
 
 
@@ -112,8 +112,8 @@ For real hardware, replace the next cell with your board session and catalog:
     catalog = ResonatorCatalog.from_csv(...)  # or from_frequencies(...)
 
 Multisweep overwrites the frequency and amplitude of each channel it uses,
-then silences those channels when it finishes. Other channels stay unchanged.
-To silence the whole module first, use `await crs.clear_channels(module=MODULE)`.
+then sets their amplitudes to zero when it finishes. Other channels stay unchanged.
+To clear all module channels first, use `await crs.clear_channels(module=MODULE)`.
 
 ```python
 from rfmux.mock.helpers import create_mock_crs
@@ -817,4 +817,5 @@ selection options are available in `rfmux.tuning.fits`.
   `save=False` to skip saving, or `label="cooldown3"` to label the file.
   See `rfmux.tuning.store` for output directory settings.
 
-Multisweep silences only the channels it swept. Other tones remain active.
+Multisweep sets amplitudes to zero only for the channels it swept. Other tones
+remain active.

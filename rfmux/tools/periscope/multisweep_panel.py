@@ -57,7 +57,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
     Can be docked, floated, or tabbed within the main Periscope window.
     """
     
-    # Emitted once a bias is on the air: the tuning rows the main window
+    # Emitted once a bias is applied: the tuning rows the main window
     # holds, which give df units a scale to read by and travel into a
     # capture file as each channel's tuning record.
     tuning_ready = pyqtSignal(int, dict)  # module, {channel: row}
@@ -110,13 +110,12 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         # while the call is running. Dropped when the block arrives.
         self._live = {}
         # {step: {name: amplitude}} for the whole call, resolved before the
-        # first point so a trace's colour does not shift as sweeps land.
+        # first point so a trace's colour does not shift as sweeps are received.
         self._step_amplitudes = {}
         self._set_amplitude_scale(self.initial_params.get('amp'))
 
         self.unit_mode = "dbm"  # Current unit for magnitude display ("counts", "dbm", "volts")
-        # Sweeps are drawn against the drive they were taken at, so an
-        # amplitude ladder lands on one axis instead of stacked by drive.
+        # Normalize sweeps by their measurement amplitudes for comparison.
         self.normalize_traces = True
         self.zoom_box_mode = True  # Flag for enabling/disabling pyqtgraph's zoom box
 
@@ -689,13 +688,9 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             f"step {record['step']}, {record['direction']}")
 
     def show_measurement(self, module: int, container: dict):
-        """Hold a multisweep and draw it, however it arrived.
+        """Display a live or saved multisweep.
 
-        The catalog and the amplitude schedule are read back out of the
-        measurement rather than kept beside it: a sweep records both, so a file
-        opened an hour later knows the array it swept and the drives it walked
-        without being told. One sweep off the board and one off a file reach
-        the panel the same way and through here.
+        Read the catalog and amplitude schedule from the measurement.
         """
         self._clear_collision_preview()
         self.multisweep_container = container
@@ -883,9 +878,8 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
     def _redraw_detector_digest(self):
         """Hand the digest one resonator's traces, and the block behind them.
 
-        The traces come from the same walk the grids draw, so the digest shows
-        a sweep as soon as it lands; the fits it tabulates come off the block,
-        which is what has any.
+        Use the same trace iterator as the grids to include incoming sweeps.
+        Read fits from the measurement block.
         """
         self.detector_digest_tab.set_resonators(self._selected_names())
         name = self.detector_digest_tab.resonator()
@@ -1046,7 +1040,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         The models it carries fits for -- what was fitted, not what the
         settings ask for: a block loaded from a file was fitted by whatever
         fitted it, and one whose fits are still being run has none of them yet
-        -- and the steps it walked, with the bias step among them once
+        -- and the steps it measured, with the bias step among them once
         something has chosen one. Each tab chooses from them independently.
         """
         models = self._models_fitted()
@@ -1059,7 +1053,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             toolbar.set_amplitude_choices(choices)
 
     def _step_choices(self) -> list:
-        """``[(label, step), ...]`` for the steps this measurement walked."""
+        """``[(label, step), ...]`` for the steps in this measurement."""
         dac_scale = self._dac_scale()
         return [(f"Step {step}: {self._step_label(step, dac_scale)}", step)
                 for step in sorted(self._step_amplitudes)]
@@ -1275,7 +1269,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         self._apply_bias_task.start()
 
     def _bias_applied(self, nco_frequency_hz=None, bias_path=None):
-        """The tones are on the air: publish the tuning record they make.
+        """Publish the tuning record after applying the tones.
 
         The rows carry the bias point of every resonator as applied, from the
         bias_catalog file when one was saved, and the one sweep it was read

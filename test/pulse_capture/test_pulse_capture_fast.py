@@ -384,8 +384,8 @@ def test_mock_auto_bias_yields_a_usable_df_calibration(mock_crs, tmp_path):
     """A calibration can be measured against the simulator, so mock
     captures can be in Hz.
 
-    empirically_calibrate_df is host-side: a multisweep around the tones
-    playing and apply_bias to put them back, so the same code runs against
+    empirically_calibrate_df is host-side: a multisweep around the configured
+    tones and apply_bias to restore them, so the same code runs against
     a board.  A simulated board has none of its own to hand out: the number
     is a measurement, not a property of the hardware.
     """

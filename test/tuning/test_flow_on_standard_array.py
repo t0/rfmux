@@ -169,7 +169,7 @@ def test_every_resonator_bifurcates_inside_the_schedule(bias_report):
         assert f.bifurcated_at is not None, f.name
 
 
-# --- the board plays the catalog -------------------------------------------
+# --- the board generates the catalog tones -------------------------------------------
 
 
 def test_apply_bias_puts_every_tone_where_the_catalog_says(bias_report, standard_array_board):
@@ -179,9 +179,9 @@ def test_apply_bias_puts_every_tone_where_the_catalog_says(bias_report, standard
     nco = loop.run_until_complete(crs.get_nco_frequency(module=catalog.module))
     for name in catalog.names():
         r = catalog[name]
-        played = nco + loop.run_until_complete(
+        configured = nco + loop.run_until_complete(
             crs.get_frequency(channel=r.channel, module=catalog.module))
-        assert played == pytest.approx(r.bias.frequency_hz, abs=1.0), name
+        assert configured == pytest.approx(r.bias.frequency_hz, abs=1.0), name
 
 
 # --- the nonlinear fit reads the simulator's physics the right way round -----

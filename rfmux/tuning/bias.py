@@ -26,7 +26,7 @@ from scipy.signal import find_peaks
 
 from ..core.resonators import BiasPoint, ResonatorCatalog
 from . import store
-from .fits import _quiet_optimizer, fit_section
+from .fits import _suppress_optimizer_warnings, fit_section
 from .store import plain
 from .sweep_results import (
     _refuse_container, _refuse_netanal, collect_amplitude_iterations_for,
@@ -1049,8 +1049,8 @@ def normalized_arc_speed(entry: Mapping) -> tuple[np.ndarray, np.ndarray]:
     speed = _point_to_point_speed(frequencies, iq)
     if speed is None:
         raise ValueError(
-            "This sweep is too short, or has a flat I or Q axis, or visits a "
-            "frequency twice — there is no point-to-point speed to take."
+            "This sweep is too short, has a flat I or Q axis, or contains "
+            "duplicate frequencies — there is no point-to-point speed to take."
         )
     return 0.5 * (frequencies[:-1] + frequencies[1:]), speed
 
@@ -1103,7 +1103,7 @@ def iq_derivative_splines(frequencies: np.ndarray, iq: np.ndarray):
         )
     if np.any(np.diff(frequencies) <= 0):
         raise ValueError(
-            "This sweep visits the same frequency twice, so there is no "
+            "This sweep contains duplicate frequencies, so there is no "
             "single-valued I(f) to interpolate."
         )
 
@@ -1114,12 +1114,12 @@ def iq_derivative_splines(frequencies: np.ndarray, iq: np.ndarray):
 
 
 def calibrated_at(entry: Mapping, bias: BiasPoint) -> BiasPoint:
-    """*bias* with what the sweep *entry* says at its frequency: the IQ slope
-    (``dI_df``, ``dQ_df``), the sweep itself with its fits, and the power it
+    """Return *bias* with calibration data from *entry* at its frequency:
+    the IQ slope (``dI_df``, ``dQ_df``), the sweep itself with its fits, and the power it
     was measured at. The sweep is fitted here, in place, if it has no fits.
     """
     if not entry.get("fits"):
-        with _quiet_optimizer():
+        with _suppress_optimizer_warnings():
             fit_section(entry)
     dI_df, dQ_df = iq_derivatives_at(entry, bias.frequency_hz)
     return replace(bias, dI_df=dI_df, dQ_df=dQ_df,

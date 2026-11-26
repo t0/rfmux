@@ -273,7 +273,7 @@ def test_merging_nothing_is_an_empty_result_rather_than_an_error():
     assert merge_modules([]) == {}
 
 
-# ─── the container is refused, not walked ─────────────────────────────────────
+# ─── reject the container before iterating ─────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -440,7 +440,7 @@ def test_the_iteration_nearest_a_given_amplitude():
 
 def test_the_match_comes_back_as_the_sweep_that_was_matched():
     """The sweeps themselves alongside the number, so a caller reading the
-    amplitude it landed on needs no second lookup."""
+    selected amplitude needs no second lookup."""
     result = packed(
         schedule=AmplitudeSchedule.explicit([1e-3, 1e-2, 1e-1]),
         directions=("upward", "downward"),

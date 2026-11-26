@@ -139,7 +139,7 @@ def on_the_grid(frequency_hz: float) -> bool:
 
 
 def test_a_bias_point_lands_on_the_grid_without_being_asked():
-    """The whole point: what is recorded is what the hardware can play."""
+    """The whole point: what is recorded is what the hardware can generate."""
     b = BiasPoint(frequency_hz=1_010_000_123.456, amplitude=0.01)
     assert on_the_grid(b.frequency_hz)
 
@@ -947,14 +947,13 @@ def test_a_dict_round_trip_brings_the_separation_rule_back():
 
 
 def test_a_dict_round_trip_re_checks_the_rule_it_brings_back():
-    """Which is the one thing the round trip can discover: update_bias_point is not
-    policed, so a catalog whose tones were walked together after it was built
-    fails on the way back in rather than claiming a spacing it does not have."""
+    """Deserialization rejects frequencies that violate minimum separation,
+    including those changed through update_bias_point after construction."""
     m = ResonatorCatalog.from_frequencies(
         [1e9, 2e9], module=1, amplitude=0.01, min_separation_hz=1e3
     )
-    walked = m.names(order="frequency")[1]
-    m[walked].update_bias_point(frequency_hz=1e9 + 500.0)
+    shifted = m.names(order="frequency")[1]
+    m[shifted].update_bias_point(frequency_hz=1e9 + 500.0)
 
     with pytest.raises(ValueError, match="collides"):
         ResonatorCatalog.from_dict(m.to_dict())

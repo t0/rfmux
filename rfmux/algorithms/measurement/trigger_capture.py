@@ -265,7 +265,7 @@ async def trigger_capture(
         ``{channel: row}``, each row one resonator's bias as
         :func:`rfmux.tuning.tuning_rows` builds it from a catalog (the
         bias_catalog file ``crs.apply_bias`` writes, or
-        ``crs.empirically_calibrate_df`` for tones already playing).
+        ``crs.empirically_calibrate_df`` for currently configured tones).
         Under ``trigger_basis="df"`` (the default) a
         channel whose row has a ``df_calibration`` is rotated into the
         frequency basis and its samples stored as Δf in hertz; a channel
@@ -340,7 +340,7 @@ async def trigger_capture(
              else {"fast": PFB_SAMPLING_FREQ} if streamer_mode == "fast"
              else {"slow": slow_rate, "fast": PFB_SAMPLING_FREQ})
 
-    # Validate against each rate actually in play: most of what the config
+    # Validate against each configured sample rate: most of what the config
     # derives (confirmation length, buffer, training span) is rate
     # dependent, so checking a fast capture against the slow rate would
     # both miss real problems and invent absent ones.

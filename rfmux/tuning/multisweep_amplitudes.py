@@ -115,8 +115,8 @@ def resolve_amplitudes(
         unknown = sorted(set(value) - set(names))
         if unknown:
             raise ValueError(
-                f"{what} names {unknown} are not being swept. The names in play "
-                f"are {names[:_MAX_NAMED]}"
+                f"{what} names {unknown} are not being swept. "
+                f"The selected resonator names are {names[:_MAX_NAMED]}"
                 f"{' …' if len(names) > _MAX_NAMED else ''}."
             )
         missing = sorted(set(names) - set(value))

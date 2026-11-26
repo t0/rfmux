@@ -79,7 +79,7 @@ class FitFailed(Exception):
 
 
 @contextmanager
-def _quiet_optimizer():
+def _suppress_optimizer_warnings():
     """Suppress covariance warnings while a batch runs.
 
     Set the process-wide filter before workers start and restore it after
@@ -584,7 +584,7 @@ def _fit_sections(
 
     fits: list[dict] = []
     total = len(sections)
-    with _quiet_optimizer(), ThreadPoolExecutor(
+    with _suppress_optimizer_warnings(), ThreadPoolExecutor(
         max_workers=max(1, max_workers)
     ) as executor:
         # Preserve section order in the report and progress callbacks.
@@ -909,10 +909,9 @@ def nonlinear_iq(f, fr, Qr, amp, phi, a, i0, q0, *,
 
         y = yg + a / (1 + 4 y^2)      where yg = Qr * (f - fr) / fr
 
-    The stored energy pulls the resonance to lower frequency, so the dip sits
-    below ``fr`` and a sweep leans that way; for ``a > 4*sqrt(3)/9`` the relation
-    is multivalued (bifurcation) and the curve has a step where
-    :func:`get_y_nonlinear` reaches the end of the selected stable branch.
+    Increasing stored energy shifts the resonance toward lower frequencies.
+    For ``a > 4*sqrt(3)/9``, the relation is multivalued (bifurcation).
+    The curve has a step where :func:`get_y_nonlinear` reaches the end of the selected stable branch.
 
     This model has no cable-delay parameter.
 
@@ -924,7 +923,7 @@ def nonlinear_iq(f, fr, Qr, amp, phi, a, i0, q0, *,
         phi (float): Impedance-mismatch rotation between resonator and readout
             (radians).
         a (float): Nonlinearity. Bifurcation is at :data:`BIFURCATION_A`,
-            ``4*sqrt(3)/9 ≈ 0.7698``; a linear resonator sits near 0.
+            ``4*sqrt(3)/9 ≈ 0.7698``; a linear resonator has ``a`` near 0.
         i0 (float): Real part of the overall gain and phase offset.
         q0 (float): Imaginary part of the same.
         sweep_direction: Acquisition direction; inferred from frequency order

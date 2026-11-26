@@ -136,7 +136,7 @@ fast PFB stream when `pfb_samples` is set. With a df calibration the
 spectra are also in Hz²/Hz. See
 [noise_measurement.md](../../rfmux/reference-notebooks/Demos/noise_measurement.md).
 
-### Calibrate tones that are already playing
+### Calibrate currently configured tones
 
 ```python
 catalog = await crs.empirically_calibrate_df(module=1)
@@ -253,7 +253,7 @@ optimized.
 with the NCO and DAC scale setting read back from the board. Read it with
 `rfmux.tuning.load_bias_catalog(path)`.
 
-### Calibrating tones already playing: `measure_df_calibrations`
+### Calibrating currently configured tones: `measure_df_calibrations`
 
 ```python
 from rfmux.tuning import tuning_rows

@@ -1,4 +1,4 @@
-"""Calibrate the tones a module is already playing, from one sweep each.
+"""Calibrate the module's currently configured tones, from one sweep each.
 
 For a board whose tones were set by something other than bias finding --
 the simulator biasing its own array, or tones set by hand -- so that their
@@ -26,7 +26,7 @@ async def empirically_calibrate_df(
     save: bool | None = None,
     progress_callback=None,
 ) -> ResonatorCatalog:
-    """A catalog of the tones *module* is playing, each calibrated.
+    """A catalog of the tones configured on *module*, each calibrated.
 
     Every biased channel becomes a resonator at its tone's frequency and
     amplitude, named from its frequency. One upward sweep of ``span_hz``
@@ -50,7 +50,7 @@ async def empirically_calibrate_df(
     tones = [(channel, nco + values[2 * i], values[2 * i + 1])
              for i, channel in enumerate(channels)]
     names = syllabic_names_from_frequency([f for _, f, _ in tones])
-    # The frequencies as they are playing, not moved onto the tone grid.
+    # Use the configured frequencies without rounding to the tone grid.
     catalog = ResonatorCatalog(
         [Resonator(name=name, channel=channel,
                    bias=BiasPoint(frequency_hz=f, amplitude=a,

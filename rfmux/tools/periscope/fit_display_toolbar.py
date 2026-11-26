@@ -30,7 +30,7 @@ class FitDisplayToolbar(QtWidgets.QWidget):
         self._amplitudes = amplitudes
         self._all_amplitudes = all_amplitudes
         # What was last drawn, held apart from the combos: they carry only
-        # what the measurement on screen has, and a choice it cannot honour is
+        # what the measurement on screen has, and an unavailable choice is
         # picked up again by one that can.
         saved = periscope_settings.get_fit_display(name)
         self._wanted_model = saved.get("model")
@@ -90,9 +90,8 @@ class FitDisplayToolbar(QtWidgets.QWidget):
     def _refill(self, combo, choices, wanted) -> None:
         """Rebuild *combo* on what a measurement has, back on *wanted*.
 
-        The wanted choice is what was last asked for, and it outlives a
-        measurement that cannot honour it: a step this one did not walk falls
-        back to the first choice, and is picked up again by one that did.
+        Retain the requested choice across measurements. If unavailable, select
+        the first choice until a measurement contains the requested choice.
         """
         before = combo.currentData()
         combo.blockSignals(True)

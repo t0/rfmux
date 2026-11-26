@@ -333,7 +333,7 @@ def collect_amplitude_iterations_for(
             for section_name in sections
         }
         raise KeyError(
-            f"{name!r} was not swept. The section names in play are "
+            f"{name!r} was not swept. The available section names are "
             f"{_named(sorted(available))}."
         )
     return collected

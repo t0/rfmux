@@ -126,7 +126,7 @@ coarse_bias_report = find_bias_points(coarse_multisweep_module_outputs)
 msplots.plot_magnitude_panels(coarse_multisweep_module_outputs, ncols=4)
 ```
 
-The bias finder has identified a frequency in each of the resonators, and has added a bias report (identical to the one it returned) to the multiweep. The contents of this new catalog are now indicated in the plots. These look like reasonable choices for the bias frequencies, so we will extract this new catalog from the bias report and feed it into the next multisweep.
+The bias finder has identified a frequency in each of the resonators, and has added a bias report (identical to the one it returned) to the multiweep. The contents of this new catalog are now indicated in the plots. These look like reasonable choices for the bias frequencies, so we will extract this new catalog from the bias report and pass it to the next multisweep.
 
 
 ## 2. Iteratively multisweep over a broad range of amplitudes
@@ -166,7 +166,7 @@ msplots.plot_magnitude_panels(bifurcation_multisweep_module_outputs, iterations=
 ```
 
 These all look reasonable, but we can probably refine things a bit more.
-So like before, we extract the updated catalog from the bias report, and feed that into the next multisweep.
+So like before, we extract the updated catalog from the bias report, and pass it to the next multisweep.
 
 Note that if you wanted instead to work with the original catalog, it has been
 preserved unchanged under the `call_params` key inside the multisweep.
@@ -252,9 +252,10 @@ msplots.plot_magnitude_panels(refined_multisweep_module_outputs, iterations="bia
 
 ```
 
-See `fitting_resonators.md` for more on the built-in fitting options.
+See [Fit and plot a few sweeps](multisweep.md#8-fit-and-plot-a-few-sweeps)
+for examples of the built-in fitting options.
 
-If you want, feed the catalog into another round of multisweeps to refine the bias point further. If you are happy with the bias points that have been found, we're ready to apply these biases to the array.
+If you want, pass the catalog to another round of multisweeps to refine the bias point further. If you are happy with the bias points that have been found, we're ready to apply these biases to the array.
 
 
 
@@ -277,15 +278,14 @@ and the amplitudes that give each tone the power it was measured at. If the DAC
 scale has changed since the sweep, those amplitudes differ from the catalog's, and
 a warning says so.
 
-Each bias point carries the sweep it was chosen from, that sweep's fits (bias
-finding fits it if nothing had), the power in dBm it was measured at, and why bias
-finding doubted the choice, if it did (`flagged_kind`, `flagged_because`).
+Each bias point stores the selected sweep, its fits, its measured power in
+dBm, and any flag and its reason (`flagged_kind`, `flagged_because`). Bias
+finding fits the selected sweep if it has no fits.
 
-The catalog already
-carries the voltage slopes and source sweep used for calibration. It extracted these
-from the measured sweep at the chosen bias amplitude, at the chosen bias frequency.
-No separate
-calibration measurement is needed for this workflow.
+Bias finding calculates the voltage slopes from the sweep at the selected
+amplitude, evaluated at the selected bias frequency. It stores those slopes
+and the source sweep in the catalog. No separate calibration measurement is
+needed for this workflow.
 
 You're now ready to start streaming detector data! :tada:
 
@@ -561,8 +561,8 @@ if {"upward", "downward"} <= set(bifurcation_multisweep_module_outputs["results"
 Values above 1 are classified as bifurcation.
 
 `amplitude_method="both"` detects bifurcation when **either** the derivative
-or hysteresis test fires. Both `"hysteresis"` and `"both"` need upward and
-downward sweeps; `"derivative"` also works with just one direction.
+or hysteresis test detects bifurcation. Both `"hysteresis"` and `"both"` need
+upward and downward sweeps; `"derivative"` also works with just one direction.
 
 
 

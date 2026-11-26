@@ -93,8 +93,8 @@ in the magnitude plots lets us inspect where the bias sits relative to the
 resonance. This inspection does not automatically accept or change a bias.
 Read IQ derivatives from each voltage sweep at the existing bias frequency
 and retain that trace in the catalog. This calibrates the current operating
-points without choosing new ones. Multisweep silences the channels it used,
-so reapply the calibrated catalog afterwards.
+points without choosing new ones. Multisweep sets the amplitudes of the
+channels it used to zero, so reapply the calibrated catalog afterwards.
 
 ```python
 verification = await crs.multisweep(
@@ -171,7 +171,7 @@ completed measurement.
 
 ## 4. Reopen and inspect the products
 
-Both files are `{module_id: block}` containers. Each block carries its schema,
+Both files are `{module_id: block}` containers. Each block stores its schema,
 measurement type, module, DAC scale, requested parameters and file metadata.
 The noise block records actual tone readbacks separately from the catalog
 snapshot. Missing readbacks remain `None`.

@@ -210,9 +210,9 @@ class DfCalibrationSignals(QObject):
 
 
 async def calibrate_df_mock(crs, module: int, progress=None) -> dict:
-    """``{channel: tuning row}`` of the tones *module* is playing, each
+    """``{channel: tuning row}`` of the tones configured on *module*, each
     calibrated by ``crs.empirically_calibrate_df`` (which saves them as a
-    bias_catalog), with the NCO and DAC scale they are played at.
+    bias_catalog), with the NCO and DAC scale used to generate them.
     *progress* gets the sweep's percent complete."""
     catalog = await crs.empirically_calibrate_df(
         module=module, save=True,

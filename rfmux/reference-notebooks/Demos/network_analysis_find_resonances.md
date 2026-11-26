@@ -167,11 +167,13 @@ iteration, direction, or resonator keys between `results` and the arrays.
 Derive phase from `np.angle(iq_counts)`; it is not stored separately. Select a module before accessing the trace or calling the
 finder.
 
-`sweep_direction` decides which end of the band the measurement starts at, and
-defaults to `"upward"`. A downward netanal visits the same points and comes back
-descending — the order it measured them in — so `frequencies[0]` is the top of
-the band. One direction per call: `find_resonances_in_netanal()` reads either,
-and to compare the two you call `take_netanal()` twice and keep both results.
+`sweep_direction` sets which end of the band the measurement starts at and
+defaults to `"upward"`. A downward netanal measures the same points and returns
+them sorted by descending frequency, so `frequencies[0]` is the highest
+frequency in the band. Tones within each band are acquired interleaved; the
+returned arrays are sorted after acquisition. Each call measures one direction;
+`find_resonances_in_netanal()` reads either. To compare the two directions,
+call `take_netanal()` twice and keep both results.
 Candidate indices refer to the original netanal arrays, including for a downward
 sweep. Trace arrays are not repeated in the search result.
 
@@ -435,10 +437,10 @@ deleting it; `accept()` brings a rejected one back exactly as the finder
 measured it. So the search stays the whole record of what is there and what was
 decided about it, and either edit undoes the other.
 
-`accept(..., frequencies=netanal_results["frequencies"])` at a frequency the finder had no candidate for adds one anyway. That
-is how an arbitrary point joins the array: it is a place you want a tone, not a
-dip anything measured, so `depth_db`, `width_hz` and `q_estimate` are `nan` and
-only the frequency means anything.
+`accept(..., frequencies=netanal_results["frequencies"])` can add a candidate
+at a manually selected frequency where none was detected. This specifies a
+tone frequency without measured dip statistics: `depth_db`, `width_hz` and
+`q_estimate` are `nan`.
 
 An edit changes the object, not the saved snapshot. Attach the edited search
 to the netanal and save it with `attach_resonance_search`. To restore a saved

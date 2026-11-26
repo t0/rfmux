@@ -281,15 +281,15 @@ plt.show()
 ## 6. Biasing the board with the result
 
 `apply_bias` programs the report's catalog. Reading the tones back closes the
-loop: the board plays what the catalog says.
+loop: the board generates the tones specified by the catalog.
 
 ```python
 await crs.apply_bias(bias.catalog)
 nco = await crs.get_nco_frequency(module=MODULE)
 for name in bias.catalog.names():
     r = bias.catalog[name]
-    played = nco + await crs.get_frequency(channel=r.channel, module=MODULE)
-    assert abs(played - r.bias.frequency_hz) < 1.0, (name, played, r.bias.frequency_hz)
+    configured = nco + await crs.get_frequency(channel=r.channel, module=MODULE)
+    assert abs(configured - r.bias.frequency_hz) < 1.0, (name, configured, r.bias.frequency_hz)
 print("every tone is where its bias point says")
 ```
 

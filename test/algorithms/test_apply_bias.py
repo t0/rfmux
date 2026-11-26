@@ -102,7 +102,7 @@ async def test_a_successful_apply_saves_and_lists_a_bias_catalog(
     tmp_path,
     monkeypatch,
 ):
-    """The file says what went on the air: the catalog, the NCO and the DAC
+    """The file records the applied settings: the catalog, the NCO and the DAC
     scale setting read back, and it is listed so rfmux record finds it."""
     crs = crs_mock
     await crs.resolve()
@@ -134,7 +134,7 @@ async def test_a_changed_dac_scale_keeps_the_measured_power(
     crs_mock, tmp_path, monkeypatch,
 ):
     """The power is what pins the bias: under a DAC scale 6 dB higher than
-    the one it was measured at, the tone is played at half the amplitude,
+    the one it was measured at, the tone is generated at half the amplitude,
     keeps its calibration, and the change is said."""
     crs = crs_mock
     await crs.resolve()
@@ -148,8 +148,8 @@ async def test_a_changed_dac_scale_keeps_the_measured_power(
     with pytest.warns(UserWarning, match="recomputed to keep their measured powers"):
         path = await crs.apply_bias(catalog, save=True)
 
-    played = await crs.get_amplitude(channel=1, module=MODULE)
-    assert played == pytest.approx(AMPLITUDE / 2)
+    configured = await crs.get_amplitude(channel=1, module=MODULE)
+    assert configured == pytest.approx(AMPLITUDE / 2)
     bias = load_bias_catalog(path).catalog["R0001"].bias
     assert bias.amplitude == pytest.approx(AMPLITUDE / 2)
     assert bias.bias_power_dbm == power
@@ -173,7 +173,7 @@ async def test_a_power_above_full_scale_is_refused_before_anything_is_programmed
 
 
 @pytest.mark.asyncio
-async def test_a_bias_point_without_a_power_is_played_at_its_amplitude(crs_mock):
+async def test_a_bias_point_without_a_power_is_generated_at_its_amplitude(crs_mock):
     crs = crs_mock
     await crs.resolve()
     await crs.set_nco_frequency(SETTLED_NCO_HZ, module=MODULE)

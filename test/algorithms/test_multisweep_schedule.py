@@ -158,8 +158,7 @@ async def test_every_step_is_swept_in_every_direction(sweeps):
 
 @pytest.mark.asyncio
 async def test_amplitude_is_the_outer_axis_and_direction_the_inner(sweeps):
-    """Each step's pair is measured together, so amplitude marches
-    monotonically — which is what a bifurcation walk wants."""
+    """Both directions are measured at each amplitude before the next step."""
     await drive(
         FakeCRS(),
         a_catalog(),

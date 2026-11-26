@@ -49,8 +49,8 @@ def _describe_problem(nco_hz: float, unreachable: list) -> str:
     return (
         f"it is {nco_hz - on_grid(nco_hz):+.4f} Hz off the tone grid "
         f"({BASE_FREQUENCY:.6f} Hz steps), so every offset computed from it "
-        f"would be off-grid too and the tones would not land where the catalog "
-        f"says they do"
+        f"would be off-grid too and the tone frequencies would differ from the "
+        f"catalog values"
     )
 
 
@@ -114,8 +114,8 @@ async def apply_bias(
 ) -> str | None:
     """Program each catalog member's bias frequency and amplitude.
 
-    Other channels are not cleared, and IQ rotation is not applied. To start
-    with a quiet module, call ``crs.clear_channels(module=...)`` first.
+    Other channels are not cleared, and IQ rotation is not applied. To clear
+    all existing tones first, call ``crs.clear_channels(module=...)``.
     The catalog is read without modification.
 
     A bias point carrying the power it was measured at keeps that power: if
@@ -175,8 +175,8 @@ async def apply_bias(
             f"{lowest.name} at {lowest.bias.frequency_hz / 1e6:.6f} MHz to "
             f"{highest.name} at {highest.bias.frequency_hz / 1e6:.6f} MHz, and "
             f"one NCO reaches {ALLOWED_NCO_BANDWIDTH_HZ / 1e6:.0f} MHz. Module "
-            f"{module} plays one NCO at a time, so no NCO frequency puts all of "
-            f"these tones on the air together. Build a catalog whose bias "
+            f"{module} uses one NCO frequency at a time, so no NCO setting supports "
+            f"all of these tones simultaneously. Build a catalog whose bias "
             f"frequencies fit inside one band and apply that."
         )
 

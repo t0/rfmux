@@ -84,7 +84,7 @@ DEFAULT_MIN_FREQ = 1e9  # 1 GHz
 DEFAULT_MAX_FREQ = 1.5e9  # 1.5 GHz
 DEFAULT_CABLE_LENGTH = 10  # meters
 DEFAULT_AMPLITUDE = 0.005
-# The comb's own knobs, read out of take_netanal's signature so the dialog
+# The comb parameters, read out of take_netanal's signature so the dialog
 # cannot offer a default the library does not have. DEFAULT_MAX_CHANNELS was
 # 1024 against the driver's 1023, which is one tone per comb iteration and a
 # different set of measured frequencies.

@@ -156,8 +156,8 @@ rfmux record --serial <NNNN> --module 2 --module 3 --duration 20 \
 Channel ranges instead of the bias file: `--channels 1-88` applies the
 same ranges to every module, `--channels 2:1-114,3:1-96` names the modules
 itself; `--bias <file>` names a `bias_catalog` file instead of the newest.
-The capture records the NCO the board is playing, and says so when it
-differs from the NCO the bias was applied at: the tones have moved since.
+The capture records the current NCO frequency read from the board and reports
+any difference from the NCO frequency used when applying the bias.
 
 Without a board, `--serial MOCK` records from the mock Periscope is
 running, with its tuned detectors: the first mock server on a host serves

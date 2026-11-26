@@ -175,12 +175,11 @@ def resolve_channels(modules: List[int], spec: Optional[str],
 
 async def _with_board_nco(crs, tuning, module,
                          say=print) -> Optional[Dict[Any, dict]]:
-    """*tuning* with each row carrying the NCO its module is playing.
+    """Return *tuning* with each row recording its module's current NCO frequency.
 
-    The number is the board's, read at the moment the tones are on the air
-    for these pulses. When it differs from the NCO the bias file was applied
-    at, the tones have moved since and *say* is told. A module that will not
-    answer leaves its rows as they are rather than failing the run.
+    Read the NCO frequency from the board before capture starts. Report a
+    change from the bias file's NCO through *say*. If the read fails or returns
+    None, retain the existing rows without failing the run.
     """
     if not tuning:
         return tuning

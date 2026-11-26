@@ -94,7 +94,7 @@ def test_reference_offset_does_not_change_detection():
 
 
 def test_shallow_dips_need_a_lower_threshold():
-    """The depth floor is the knob that decides what counts as a resonance."""
+    """The depth floor is the parameter that decides what counts as a resonance."""
     frequencies, magnitude = a_sweep(resonances=(1.05e9,), qs=(2e4,), depths=(0.05,))
 
     assert len(find_resonances(frequencies, magnitude, min_dip_depth_db=1.0)) == 0

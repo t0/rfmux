@@ -171,8 +171,8 @@ at_bias, step = find_iteration_matching_amplitude(ms_module_output, "BOTA")
 ```
 
 Resonators are named, and the array a sweep was taken from is in the file:
-`ResonatorCatalog.from_dict(ms_module_output["call_params"]["catalog"])`. The schedule
-it walked is `AmplitudeSchedule.from_dict(ms_module_output["call_params"]["amp_schedule"])`.
+`ResonatorCatalog.from_dict(ms_module_output["call_params"]["catalog"])`. The measurement
+schedule is `AmplitudeSchedule.from_dict(ms_module_output["call_params"]["amp_schedule"])`.
 A schedule can be in dBm (`units="dbm"`). For the normalized amplitudes, use
 `schedule.resolve_steps(catalog, ms_module_output["dac_scale_dbm"])`. Each sweep also
 records `sweep_amplitude` (normalized) and `sweep_amplitude_dbm`.
@@ -192,8 +192,8 @@ Periscope go through. None where the board reported none.
 - Use `convert_amplitude()` with `unit_mode` parameter
 - Normalization at display time, preserve raw data. Normalizing states a
   trace against the drive it was taken at (divide by it, or subtract it in
-  dBm), so an amplitude ladder lands on one axis. Counts need only the drive;
-  volts and dB need the module's DAC scale as well, so ask
+  dBm), so traces at different amplitudes can be compared.
+  Counts need only the drive; volts and dB need the module's DAC scale as well, so ask
   `UnitConverter.can_normalize()` for both the data and the axis label
 
 ### Session System

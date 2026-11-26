@@ -51,7 +51,8 @@ async def test_no_resonances_stops_before_biasing(fake_crs: Mock) -> None:
         "crs0000_rmod2": {
             "measurement": "netanal", "module": 2,
             "results": {"frequencies": np.linspace(600e6, 610e6, 2000),
-                        "iq_counts": np.ones(2000, dtype=complex)},
+                        "iq_counts": np.ones(2000, dtype=complex),
+                        "magnitude_db": np.zeros(2000)},
         },
     })
     with pytest.raises(RuntimeError, match="No resonances found"):

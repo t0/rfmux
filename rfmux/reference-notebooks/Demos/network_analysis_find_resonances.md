@@ -182,9 +182,12 @@ These cells show the plotting steps
 directly; reusable versions are in `example_plotting_netanal.py`.
 Pass one module's output to these functions, for example
 `naplots.plot_netanal(na_module_output)` after importing the module as `naplots`.
+For a smaller, magnitude-only figure, call
+`naplots.plot_mini_netanal(na_module_output)`; pass `normalize=False` to show
+received power in dBm instead of drive-referenced dB.
 `plot_resonance_search(na_module_output)` shows the saved search, and
 `plot_candidate_details(na_module_output, batchlen=50)` splits candidate panels
-into batches (`batchlen=None` uses one figure). All three use the saved filename
+into batches (`batchlen=None` uses one figure). These plotters use the saved filename
 as the figure title, or "Unsaved network analysis" without a file path;
 `title=` overrides it.
 

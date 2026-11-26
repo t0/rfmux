@@ -5,13 +5,15 @@
 
     na_module_output = netanal_output[crs.module[1].index()]
     naplots.plot_netanal(na_module_output)
+    naplots.plot_mini_netanal(na_module_output)
     naplots.plot_resonance_search(na_module_output)
     naplots.plot_candidate_details(na_module_output, batchlen=50)
 
 Search plots require find_resonances_in_netanal to have run on the module.
 Titles use the saved filename; title overrides it. Candidate markers show
-measured depth and width, not fitted Q values. Edit each function's plotting
-loop to customize its view.
+measured depth and width, not fitted Q values. The search plot shades the
+measured frequencies excluded by saved search bounds. Edit each function's
+plotting loop to customize its view.
 """
 
 import textwrap
@@ -31,6 +33,7 @@ __all__ = [
     "REJECTED_COLOUR",
     "panels_per_row",
     "plot_netanal",
+    "plot_mini_netanal",
     "plot_resonance_search",
     "plot_candidate_details",
 ]
@@ -117,11 +120,22 @@ def plot_netanal(
         plt.show()
 
 
+def plot_mini_netanal(
+    na_module_output: dict, figsize: tuple = (8.0, 4.0),
+    title: str | None = None, *, normalize: bool = True,
+) -> None:
+    """Plot magnitude alone in drive-referenced dB, or received power in dBm."""
+    plot_netanal(
+        na_module_output, phase=False, figsize=figsize,
+        title=title, normalize=normalize,
+    )
+
+
 def plot_resonance_search(
     na_module_output: dict, figsize: tuple = (16.0, 6.0),
     title: str | None = None, mark_rejected: bool = True,
 ) -> None:
-    """Plot the measured trace with accepted and optionally rejected candidates."""
+    """Plot the measured trace, candidates, and saved search bounds."""
     title = _title(na_module_output, title)
     found = load_resonance_search(na_module_output)
     trace = na_module_output["results"]
@@ -131,6 +145,31 @@ def plot_resonance_search(
         panel.plot(
             trace["frequencies"] / 1e6, trace["magnitude_db"], lw=0.9, zorder=1,
         )
+        span_min = np.min(trace["frequencies"]) / 1e6
+        span_max = np.max(trace["frequencies"]) / 1e6
+        shaded = False
+        for name, bound_hz in (
+            ("min", found.settings.get("min_frequency_hz")),
+            ("max", found.settings.get("max_frequency_hz")),
+        ):
+            if bound_hz is None:
+                continue
+            bound = bound_hz / 1e6
+            shade_start, shade_end = (
+                (span_min, min(bound, span_max)) if name == "min"
+                else (max(bound, span_min), span_max)
+            )
+            if shade_start < shade_end:
+                panel.axvspan(
+                    shade_start, shade_end, color="0.8", alpha=0.4,
+                    label="outside search range" if not shaded else None,
+                )
+                shaded = True
+            if span_min < bound < span_max:
+                panel.axvline(
+                    bound, color="0.35", ls=":", lw=1.5, zorder=2,
+                    label=f"search {name}: {bound:.3f} MHz",
+                )
         if found.candidates:
             indices = [c.index for c in found.candidates]
             panel.scatter(
@@ -155,7 +194,7 @@ def plot_resonance_search(
 
         panel.set_xlabel("frequency [MHz]")
         panel.set_ylabel("|S21| [dB, drive-referenced]")
-        if found.candidates or (mark_rejected and found.rejected):
+        if shaded or found.candidates or (mark_rejected and found.rejected):
             panel.legend(loc="lower right")
 
         fig.suptitle(title)

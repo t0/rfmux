@@ -368,6 +368,28 @@ def test_netanal_received_power_needs_no_dac_scale(plotters):
     assert panel.get_ylabel() == "received power [dBm]"
 
 
+def test_mini_netanal_shows_stored_drive_referenced_magnitude(plotters):
+    block = netanal_measurement()
+    block["results"]["magnitude_db"] = np.array([-3., -9., -3.])
+    plotters.netanal.plot_mini_netanal(block)
+    fig = plt.gcf()
+    assert len(fig.axes) == 1
+    assert tuple(fig.get_size_inches()) == (8.0, 4.0)
+    np.testing.assert_array_equal(fig.axes[0].lines[0].get_ydata(), [-3., -9., -3.])
+    assert fig.axes[0].get_ylabel() == "|S21| [dB, drive-referenced]"
+
+
+def test_mini_netanal_can_show_received_power_dbm(plotters):
+    block = netanal_measurement()
+    block["dac_scale_dbm"] = None
+    plotters.netanal.plot_mini_netanal(block, normalize=False)
+    panel = plt.gcf().axes[0]
+    np.testing.assert_allclose(
+        panel.lines[0].get_ydata(), [-46.0206, -52.0412, -46.0206], atol=1e-4,
+    )
+    assert panel.get_ylabel() == "received power [dBm]"
+
+
 def test_netanal_missing_magnitude_requires_received_power_view(plotters):
     na_module_output = netanal_measurement()
     na_module_output["dac_scale_dbm"] = None
@@ -623,6 +645,54 @@ def test_search_plotters_use_measurement_arrays(plotters, descending):
     assert np.min(line.get_ydata()) == np.min(trace["magnitude_db"])
 
 
+def test_search_plot_marks_saved_frequency_bounds(plotters):
+    from rfmux.tuning import find_resonances_in_netanal
+
+    block = netanal_measurement()
+    trace = block["results"]
+    trace["frequencies"] = np.linspace(1e9, 1.001e9, 101)
+    trace["magnitude_db"] = -8 / (1 + ((np.arange(101) - 50) / 3)**2)
+    find_resonances_in_netanal(
+        block, min_Q=None, min_frequency_hz=1.0003e9,
+        max_frequency_hz=1.0007e9, save=False,
+    )
+    assert trace["resonance_search"]["settings"]["min_frequency_hz"] == 1.0003e9
+    assert trace["resonance_search"]["settings"]["max_frequency_hz"] == 1.0007e9
+
+    plotters.netanal.plot_resonance_search(block)
+    panel = plt.gcf().axes[0]
+    assert len(panel.patches) == 2
+    np.testing.assert_allclose(
+        [(patch.get_x(), patch.get_x() + patch.get_width())
+         for patch in panel.patches],
+        [(1000.0, 1000.3), (1000.7, 1001.0)],
+    )
+    assert [line.get_xdata()[0] for line in panel.lines[1:]] == pytest.approx(
+        [1000.3, 1000.7])
+    labels = [text.get_text() for text in panel.get_legend().get_texts()]
+    assert "outside search range" in labels
+    assert "search min: 1000.300 MHz" in labels
+    assert "search max: 1000.700 MHz" in labels
+
+
+def test_search_plot_omits_bounds_that_do_not_limit_the_span(plotters):
+    from rfmux.tuning import find_resonances_in_netanal
+
+    block = netanal_measurement()
+    trace = block["results"]
+    trace["frequencies"] = np.linspace(1e9, 1.001e9, 101)
+    trace["magnitude_db"] = -8 / (1 + ((np.arange(101) - 50) / 3)**2)
+    find_resonances_in_netanal(
+        block, min_Q=None, min_frequency_hz=1e9,
+        max_frequency_hz=1.001e9, save=False,
+    )
+
+    plotters.netanal.plot_resonance_search(block)
+    panel = plt.gcf().axes[0]
+    assert not panel.patches
+    assert len(panel.lines) == 1
+
+
 @pytest.mark.parametrize("function", ["plot_magnitude_panels", "plot_iq_panels"])
 @pytest.mark.parametrize("color_unit", ["normalized", "dbm"])
 def test_multisweep_batches_keep_selection_colours_and_filename(plotters, function, color_unit):
@@ -671,7 +741,7 @@ def test_multisweep_colour_validation(plotters, color_unit):
         plotters.multisweep.plot_iq_panels(block, color_unit=color_unit)
 
 
-@pytest.mark.parametrize("function", ["plot_netanal", "plot_resonance_search", "plot_candidate_details"])
+@pytest.mark.parametrize("function", ["plot_netanal", "plot_mini_netanal", "plot_resonance_search", "plot_candidate_details"])
 @pytest.mark.parametrize("path, title, expected", [
     ("/data/netanal.pkl", None, "netanal.pkl"),
     (None, None, "Unsaved network analysis"),
@@ -691,7 +761,7 @@ def test_netanal_plot_titles(plotters, function, path, title, expected):
     assert plt.gcf()._suptitle.get_text() == expected
 
 
-@pytest.mark.parametrize("function", ["plot_netanal", "plot_resonance_search", "plot_candidate_details"])
+@pytest.mark.parametrize("function", ["plot_netanal", "plot_mini_netanal", "plot_resonance_search", "plot_candidate_details"])
 def test_netanal_plotters_require_one_module(plotters, function):
     with pytest.raises(TypeError, match="one module's output"):
         getattr(plotters.netanal, function)({"crs0001_rmod1": netanal_measurement()})

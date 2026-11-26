@@ -38,12 +38,15 @@ def test_edits_do_not_change_run_parameters_or_saved_preferences(editor):
         other.close()
 
 
-def test_apply_saves_edits_and_keeps_window_open(editor):
+def test_apply_saves_edits_and_closes_window(editor):
     original = editor.get_parameters()
     edit(editor)
     editor.apply_button.click()
-    assert editor.isVisible()
+    assert not editor.isVisible()
     assert editor.get_parameters() != original
+    accepted = editor._read_parameters()
+    editor.show()
+    assert editor._read_parameters() == accepted
     other = type(editor)()
     try:
         assert other.get_parameters() == editor.get_parameters()
@@ -74,6 +77,7 @@ def test_close_keeps_last_applied_values(editor):
     edit(editor)
     editor.apply_button.click()
     accepted = editor._read_parameters()
+    editor.show()
     editor.set_parameters(original)
     editor.close_button.click()
     editor.show()

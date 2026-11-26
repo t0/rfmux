@@ -105,7 +105,9 @@ The network analysis functionality allows for detailed characterization of reson
    quantization noise can increase, and tells how to change the DAC scale.
 3. View amplitude and phase response for each module
 4. Use "Find Resonances" to identify resonance dips; "Find Resonances Settings" sets the
-   thresholds. Apply saves edits between searches and across sessions; Close
+   thresholds and optional inclusive minimum and maximum dip frequencies in MHz.
+   Set both to No limit to search the full sweep. Apply saves edits between
+   searches and across sessions and closes the settings window; Close
    discards unapplied edits. In the collision group, resonators at or below the
    frequency-separation threshold collide, including equality. Check **Disable
    collision cut** to skip this check entirely and grey out its controls. Apply
@@ -136,7 +138,8 @@ For high-resolution analysis around identified resonance frequencies:
    not converge, is on the tabs that draw them. "Fit Settings" holds the settings, which persist
    between sessions: which models to fit (skewed, nonlinear, or both) and which
    sweeps -- all of them, each resonator at the amplitude it is biased at, or
-   one amplitude step. Apply saves edits; Close discards unapplied edits.
+   one amplitude step. Apply saves edits and closes the settings window; Close
+   discards unapplied edits.
 4. The Fit Results tab draws each resonator's measurement with one model over
    it. Its own toolbar says which: "Fit" offers the models the sweeps carry
    fits for, and "Amplitude" which sweeps are drawn -- all of them, one
@@ -231,7 +234,7 @@ Periscope provides several ways to reuse previously captured sweeps and to archi
 
 - **Find Bias**
 
-  1. **Find Bias** chooses an operating amplitude and frequency for every resonator in the sweeps on screen, in one `find_bias_points` call. **Find Bias Settings** opens a settings window grouped by the test each setting belongs to: which bifurcation test decides the amplitude, the thresholds that test reads, where in the chosen sweep the tone goes, and how far from the sweep centre an answer is believed. Settings persist between sessions, **Apply** saves edits, and **Close** discards unapplied edits. **Reset to Defaults** restores the default values; press **Apply** to save them.
+  1. **Find Bias** chooses an operating amplitude and frequency for every resonator in the sweeps on screen, in one `find_bias_points` call. **Find Bias Settings** opens a settings window grouped by the test each setting belongs to: which bifurcation test decides the amplitude, the thresholds that test reads, where in the chosen sweep the tone goes, and how far from the sweep centre an answer is believed. Settings persist between sessions. **Apply** saves edits and closes the settings window; **Close** discards unapplied edits. **Reset to Defaults** restores the default values; press **Apply** to save them.
      The resulting catalog keeps the last observed bifurcation amplitude when the new run detects none; a new observation replaces it. Findings record this run's bifurcation checks. A clean sweep below the retained bifurcation amplitude is not flagged for missing a new detection; a drive at or above that amplitude remains flagged, and the frequency-distance check still applies. To reset stored amplitudes in Python, call `catalog.clear_bifurcations()` before taking the next multisweep with that catalog. This preserves bias frequencies, amplitudes and calibrations. Find Bias reads the catalog snapshot recorded in its sweeps, so clearing a separate catalog does not change an existing sweep's snapshot.
   2. The report becomes the panel's catalog, and the sweeps come back carrying it as `bias_report`. On the magnitude and IQ grids the amplitude step each resonator is biased at keeps its normal line and gains a translucent wide overlay, with a dashed line at its bias frequency on the magnitude grid. Its compact legend label reads `f_bias` and `amp=` with at most two significant figures in normalized DAC units. Flags are absent from plot labels; hover a subplot for the reason its point is flagged. The status line says `Bias found (2 of 9 flagged)`, then fades like any other outcome — nothing is on the board until Apply Bias.
   3. The **Bias: derivative** tab shows strongest pair strength and the shape and noise thresholds versus drive amplitude. Pair strength is the smaller prominence of an eligible peak–trough pair, in inverse Hz; it must reach both thresholds to trigger detection. Zero denotes no pair when none exists. A compact label strip above the grid identifies the three curves, upward and downward line styles, and the dotted selected-amplitude line. Hover those labels for the path to the `bias_finding.md` example workbook's derivative-method explanation. The plot is available before Find Bias and redraws when you apply Find Bias Settings. Open **Help → Bias plot guide** for the scales.

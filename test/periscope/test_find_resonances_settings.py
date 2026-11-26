@@ -83,6 +83,27 @@ def test_the_collision_cut_is_typed_in_khz_and_sent_in_hz(panel):
     assert settings.get_parameters()["min_separation_hz"] == 7500.0
 
 
+def test_frequency_bounds_are_typed_in_mhz_and_saved_in_hz(panel):
+    settings = panel()
+    settings.min_frequency_spin.setValue(400.0)
+    settings.max_frequency_spin.setValue(700.0)
+    settings.apply_button.click()
+
+    assert settings.get_parameters()["min_frequency_hz"] == 400e6
+    assert settings.get_parameters()["max_frequency_hz"] == 700e6
+    restored = panel()
+    assert restored.min_frequency_spin.value() == 400.0
+    assert restored.max_frequency_spin.value() == 700.0
+
+
+def test_frequency_bounds_can_be_cleared_independently(panel):
+    settings = panel()
+    settings.min_frequency_spin.setValue(400.0)
+    settings.apply_button.click()
+    assert settings.get_parameters()["min_frequency_hz"] == 400e6
+    assert settings.get_parameters()["max_frequency_hz"] is None
+
+
 def test_the_isolation_switch_reaches_the_finder(panel):
     """On by default, which is the finder's default: a tone on either member of
     a collided pair reads the other."""

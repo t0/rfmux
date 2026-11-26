@@ -48,6 +48,8 @@ class FindResonancesSettingsPanel(AnalysisSettingsPanel):
         expected = self.expected_resonances_spin.value()
         return {
             "min_dip_depth_db": self.min_dip_depth_spin.value(),
+            "min_frequency_hz": self.min_frequency_spin.value() * 1e6 or None,
+            "max_frequency_hz": self.max_frequency_spin.value() * 1e6 or None,
             "min_Q": self.min_q_spin.value() or None,
             "max_Q": self.max_q_spin.value() or None,
             "min_separation_hz": (None if self.disable_collision_check.isChecked()
@@ -62,6 +64,8 @@ class FindResonancesSettingsPanel(AnalysisSettingsPanel):
         for widget in self._inputs:
             widget.blockSignals(True)
         self.min_dip_depth_spin.setValue(values["min_dip_depth_db"])
+        self.min_frequency_spin.setValue((values["min_frequency_hz"] or 0.0) / 1e6)
+        self.max_frequency_spin.setValue((values["max_frequency_hz"] or 0.0) / 1e6)
         self.min_q_spin.setValue(values["min_Q"] or 0.0)
         self.max_q_spin.setValue(values["max_Q"] or 0.0)
         separation = values["min_separation_hz"]
@@ -107,6 +111,23 @@ class FindResonancesSettingsPanel(AnalysisSettingsPanel):
         depth_form.addRow("Expected resonances:", self.expected_resonances_spin)
 
         layout.addWidget(depth_group)
+
+        frequency_group = QtWidgets.QGroupBox("Where to search")
+        frequency_form = QtWidgets.QFormLayout(frequency_group)
+        self.min_frequency_spin = QtWidgets.QDoubleSpinBox()
+        self.max_frequency_spin = QtWidgets.QDoubleSpinBox()
+        for spin in (self.min_frequency_spin, self.max_frequency_spin):
+            spin.setRange(0.0, 1e9)
+            spin.setDecimals(3)
+            spin.setSingleStep(1.0)
+            spin.setSuffix(" MHz")
+            spin.setSpecialValueText(_NO_LIMIT)
+            spin.setToolTip(
+                "Inclusive dip-center frequency bound. No limit leaves this end unbounded."
+            )
+        frequency_form.addRow("Min frequency:", self.min_frequency_spin)
+        frequency_form.addRow("Max frequency:", self.max_frequency_spin)
+        layout.addWidget(frequency_group)
 
         width_group = QtWidgets.QGroupBox("How wide a dip may be")
         width_form = QtWidgets.QFormLayout(width_group)
@@ -175,6 +196,8 @@ class FindResonancesSettingsPanel(AnalysisSettingsPanel):
         # Inputs whose signals are blocked while restoring values.
         self._inputs = (
             self.min_dip_depth_spin,
+            self.min_frequency_spin,
+            self.max_frequency_spin,
             self.expected_resonances_spin,
             self.min_q_spin,
             self.max_q_spin,

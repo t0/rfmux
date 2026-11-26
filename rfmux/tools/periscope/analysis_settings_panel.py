@@ -19,7 +19,7 @@ class AnalysisSettingsPanel(QtWidgets.QWidget):
             reset_button.clicked.connect(self._reset)
         self.apply_button = buttons.button(
             QtWidgets.QDialogButtonBox.StandardButton.Apply)
-        self.apply_button.setToolTip("Save these settings for future runs.")
+        self.apply_button.setToolTip("Save these settings and close this window.")
         self.apply_button.clicked.connect(self._apply)
         self.close_button = buttons.button(
             QtWidgets.QDialogButtonBox.StandardButton.Close)
@@ -35,6 +35,7 @@ class AnalysisSettingsPanel(QtWidgets.QWidget):
         self._applied = self._read_parameters()
         self._save()
         self.applied.emit()
+        self.close()
 
     def closeEvent(self, event) -> None:
         self.set_parameters(self._applied)

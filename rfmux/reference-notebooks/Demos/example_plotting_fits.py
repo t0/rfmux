@@ -9,6 +9,7 @@ Fits are read from each sweep entry's ``fits`` dict::
     ms_module_output = multisweep_output[crs.module[1].index()]
     fit_sweeps(ms_module_output)
     fitplots.plot_fit_panels(ms_module_output, model="skewed")
+    fitplots.plot_fit_histograms(ms_module_output, iterations=0, directions="upward")
 
 Skewed and nonlinear models use magnitude versus frequency; circle fits use
 IQ counts. Failed fits show their measured data and failure reason. Each call
@@ -17,6 +18,8 @@ puts all resonators in one figure. Titles use the saved filename.
 Magnitude panels default to drive-referenced dB; normalize=False shows received
 dBm. Circle fits stay in raw IQ counts. For skewed fits made with
 fit_sweeps(normalize=False), pass skewed_normalized=False to the plotter.
+The histogram figure shows accepted skewed fits: resonant frequency coloured
+by Qr, then log-scale Qr, Qc and Qi distributions.
 """
 
 import textwrap
@@ -32,6 +35,7 @@ from matplotlib.ticker import FuncFormatter, LogFormatter
 from rfmux.core.transferfunctions import convert_roc_to_dbm, convert_dacunits_to_dbm
 from rfmux.tuning import (
     collect_amplitude_iterations_for,
+    collect_fit_params,
     nonlinear_model_iq,
     skewed_model_magnitude,
 )
@@ -47,6 +51,7 @@ __all__ = [
     "offset_khz",
     "panels_per_row",
     "plot_fit_panels",
+    "plot_fit_histograms",
     "square_axes",
 ]
 
@@ -190,6 +195,76 @@ def _filename(ms_module_output: dict, title: str | None) -> str:
         return title
     path = ms_module_output.get("file_metadata", {}).get("path")
     return Path(path).name if path else "Unsaved multisweep"
+
+
+def plot_fit_histograms(
+    ms_module_output: dict, *, iterations=None, directions=None,
+    spread: str = "stddev", percentiles: tuple[float, float] = (16, 84),
+    x_limits: tuple[float, float] = (1e3, 1e6), title: str | None = None,
+) -> None:
+    """Plot fitted frequencies and Q distributions for one module.
+
+    iterations and directions accept one value, several, or None for all.
+    Use spread="percentile" and percentiles=(low, high) for a percentile
+    interval instead of standard deviation. x_limits sets the shared Q range
+    for histograms and the Qr colour scale. Only accepted skewed fits are plotted.
+    """
+    rows = collect_fit_params(
+        ms_module_output, "skewed", iterations=iterations, directions=directions,
+    )
+    rows = [row for row in rows if row["failed_because"] is None]
+    if not rows:
+        raise ValueError("No accepted skewed fits to plot.")
+    if spread not in ("stddev", "percentile", "percentiles"):
+        raise ValueError("spread must be 'stddev' or 'percentile'.")
+
+    q_values = {}
+    for param in ("Qr", "Qc", "Qi"):
+        values = np.asarray([row["params"].get(param, np.nan) for row in rows])
+        q_values[param] = values[np.isfinite(values) &
+                                 (values >= x_limits[0]) & (values <= x_limits[1])]
+    edges = np.geomspace(*x_limits, 31)
+
+    with plt.rc_context(PLOT_STYLE):
+        fig, axes = plt.subplots(1, 4, figsize=(20, 4.5), constrained_layout=True)
+        ordered = sorted(rows, key=lambda row: row["params"]["fr"])
+        frequencies = np.asarray([row["params"]["fr"] / 1e6 for row in ordered])
+        qr = np.asarray([row["params"].get("Qr", np.nan) for row in ordered])
+        axes[0].scatter(np.arange(len(rows)), frequencies, color="0.5", s=18)
+        finite = np.isfinite(qr) & (qr > 0)
+        if finite.any():
+            points = axes[0].scatter(
+                np.flatnonzero(finite), frequencies[finite], c=qr[finite],
+                cmap="viridis", norm=LogNorm(*x_limits, clip=True), s=18,
+            )
+            fig.colorbar(points, ax=axes[0], label="Qr")
+        axes[0].set(title="Resonant frequency", xlabel="Frequency rank", ylabel="fr [MHz]")
+
+        for index, param in enumerate(("Qr", "Qc", "Qi"), start=1):
+            ax = axes[index]
+            values = q_values[param]
+            count = f"N={len(values)}"
+            if len(values) < len(rows):
+                count += f" (of total {len(rows)})"
+            ax.set(title=param, xlabel=param, ylabel="Fits", xscale="log",
+                   xlim=x_limits)
+            if not values.size:
+                ax.plot([], [], color="none", label=count)
+                ax.legend(fontsize=10)
+                continue
+            counts, _ = np.histogram(values, bins=edges)
+            ax.stairs(counts, edges, color="C0", linewidth=2)
+            median = np.median(values)
+            if spread != "stddev":
+                lower, upper = np.percentile(values, percentiles)
+                label = (f"median: {median:.1e}\nP{percentiles[0]:g}–P{percentiles[1]:g}: "
+                         f"{lower:.1e}–{upper:.1e}")
+            else:
+                label = f"median: {median:.1e}\nstd: {np.std(values):.0e}"
+            ax.axvline(median, color="C3", linestyle="--", label=f"{label}\n{count}")
+            ax.legend(fontsize=10)
+        fig.suptitle(_filename(ms_module_output, title))
+        plt.show()
 
 
 def plot_fit_panels(

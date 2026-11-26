@@ -49,6 +49,7 @@ def test_multisweep_plotters_name_the_module_output_consistently(plotters):
         plotters.bias.plot_hysteresis_checks,
         plotters.bias.plot_arc_speed_panels,
         plotters.fits.plot_fit_panels,
+        plotters.fits.plot_fit_histograms,
     )
 
     assert {
@@ -883,6 +884,103 @@ def test_fit_plot_batches_use_filename(plotters):
     figures = [plt.figure(number) for number in plt.get_fignums()]
     assert len(figures) == 2
     assert all(fig._suptitle.get_text() == "fitted_sweep.pkl" for fig in figures)
+
+
+def test_fit_histograms_show_frequency_and_medians(plotters):
+    block = measurement()
+    block["file_metadata"] = {"path": "/data/fitted_sweep.pkl"}
+    rows = block["results"][0]["upward"]
+    for name, frequency, qr in (("R1", 600e6, 10000.),
+                                ("R2", 601e6, 20000.),
+                                ("R3", 602e6, 30000.)):
+        rows[name] = dict(rows["R1"])
+        rows[name]["fits"] = {"skewed": dict(
+            params=dict(fr=frequency, Qr=qr, Qc=2 * qr, Qi=3 * qr),
+            failed_because=None,
+        )}
+    plotters.fits.plot_fit_histograms(block, iterations=0)
+    fig = plt.gcf()
+    assert fig._suptitle.get_text() == "fitted_sweep.pkl"
+    panels = [ax for ax in fig.axes if ax.get_title()]
+    assert [ax.get_title() for ax in panels] == ["Resonant frequency", "Qr", "Qc", "Qi"]
+    np.testing.assert_allclose(panels[0].collections[-1].get_offsets()[:, 1],
+                               [600, 601, 602])
+    assert panels[0].collections[-1].norm.vmin == 1e3
+    assert panels[0].collections[-1].norm.vmax == 1e6
+    for panel, median in zip(panels[1:], (20000., 40000., 60000.)):
+        assert sum(panel.patches[0].get_data().values) == 3
+        assert panel.lines[0].get_xdata()[0] == median
+        assert panel.get_xlim() == (1e3, 1e6)
+        assert f"median: {median:.1e}\nstd:" in panel.get_legend().get_texts()[0].get_text()
+        assert "std:" in panel.get_legend().get_texts()[0].get_text()
+        assert panel.get_legend().get_texts()[0].get_text().endswith("\nN=3")
+
+
+def test_fit_histogram_percentiles_exclude_rejected_and_unplaceable(plotters):
+    block = measurement()
+    rows = block["results"][0]["upward"]
+    for name, qr, reason in (("R1", 10000., None),
+                             ("R2", 20000., None),
+                             ("R3", -5000., None),
+                             ("R4", 40000., "rejected")):
+        rows[name] = dict(rows["R1"])
+        rows[name]["fits"] = {"skewed": dict(
+            params=dict(fr=600e6 + qr, Qr=qr, Qc=30000., Qi=50000.),
+            failed_because=reason,
+        )}
+    plotters.fits.plot_fit_histograms(
+        block, iterations=0, spread="percentile", percentiles=(25, 75),
+    )
+    qr_panel = next(ax for ax in plt.gcf().axes if ax.get_title() == "Qr")
+    assert sum(qr_panel.patches[0].get_data().values) == 2
+    assert "median: 1.5e+04\nP25–P75: 1.2e+04–1.8e+04" in qr_panel.get_legend().get_texts()[0].get_text()
+    assert "N=2 (of total 3)" in qr_panel.get_legend().get_texts()[0].get_text()
+
+
+def test_fit_histogram_limits_clip_bins_and_qr_colour_scale(plotters):
+    block = measurement()
+    rows = block["results"][0]["upward"]
+    for name, qr in (("R1", 1000.), ("R2", 2000.), ("R3", 3000.),
+                     ("R4", 9000.)):
+        rows[name] = dict(rows["R1"])
+        rows[name]["fits"] = {"skewed": dict(
+            params=dict(fr=600e6 + qr, Qr=qr, Qc=2 * qr, Qi=3 * qr),
+            failed_because=None,
+        )}
+    plotters.fits.plot_fit_histograms(block, iterations=0,
+                                     x_limits=(1500., 5000.))
+    panels = [ax for ax in plt.gcf().axes if ax.get_title()]
+    scatter = panels[0].collections[-1]
+    assert (scatter.norm.vmin, scatter.norm.vmax) == (1500., 5000.)
+    assert scatter.norm(1000.) == 0 and scatter.norm(9000.) == 1
+    qr_panel = panels[1]
+    assert qr_panel.get_xlim() == (1500., 5000.)
+    assert sum(qr_panel.patches[0].get_data().values) == 2
+    assert qr_panel.lines[0].get_xdata()[0] == 2500.
+    assert "N=2 (of total 4)" in qr_panel.get_legend().get_texts()[0].get_text()
+
+
+def test_fit_histogram_selects_iterations_and_directions(plotters):
+    block = measurement()
+    for step in block["results"]:
+        upward = block["results"][step]["upward"]["R1"]
+        upward["fits"] = {"skewed": dict(
+            params=dict(fr=600e6, Qr=10000. + step, Qc=20000., Qi=30000.),
+            failed_because=None,
+        )}
+        downward = dict(upward)
+        downward["fits"] = {"skewed": dict(
+            params=dict(fr=601e6, Qr=40000. + step, Qc=50000., Qi=60000.),
+            failed_because=None,
+        )}
+        block["results"][step]["downward"] = {"R1": downward}
+    plotters.fits.plot_fit_histograms(block, iterations=[1], directions="downward")
+    qr_panel = next(ax for ax in plt.gcf().axes if ax.get_title() == "Qr")
+    assert qr_panel.lines[0].get_xdata()[0] == 40001.
+    plotters.fits.plot_fit_histograms(block, iterations=0,
+                                     directions=["upward", "downward"])
+    qr_panel = next(ax for ax in plt.gcf().axes if ax.get_title() == "Qr")
+    assert sum(qr_panel.patches[0].get_data().values) == 2
 
 
 @pytest.mark.parametrize("function", ["plot_magnitude_panels", "plot_iq_panels"])

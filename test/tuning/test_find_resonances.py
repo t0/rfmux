@@ -74,25 +74,25 @@ def test_finds_every_planted_resonance():
 def test_frequency_bounds_limit_candidates_before_count_and_keep_trace_indices():
     frequencies, magnitude = a_sweep()
     found = find_resonances(
-        frequencies, magnitude, min_frequency_hz=1.03e9,
-        max_frequency_hz=1.07e9, expected_resonances=2,
+        frequencies, magnitude, fmin=1.03e9,
+        fmax=1.07e9, expected_resonances=2,
     )
 
     assert matched(found.resonance_frequencies_hz, TRUTH[1:3]) == 2
     assert len(found) == 2
     assert all(frequencies[c.index] == c.frequency_hz for c in found.candidates)
-    assert found.settings["min_frequency_hz"] == 1.03e9
-    assert found.settings["max_frequency_hz"] == 1.07e9
+    assert found.settings["fmin"] == 1.03e9
+    assert found.settings["fmax"] == 1.07e9
 
 
 def test_frequency_bounds_allow_one_sided_and_outside_sweep():
     frequencies, magnitude = a_sweep()
     assert len(find_resonances(
-        frequencies, magnitude, min_frequency_hz=1.07e9)) == 1
+        frequencies, magnitude, fmin=1.07e9)) == 1
     assert len(find_resonances(
-        frequencies, magnitude, max_frequency_hz=1.03e9)) == 1
+        frequencies, magnitude, fmax=1.03e9)) == 1
     assert len(find_resonances(
-        frequencies, magnitude, min_frequency_hz=2e9)) == 0
+        frequencies, magnitude, fmin=2e9)) == 0
 
 
 def test_frequency_bounds_include_dip_centers_at_both_edges():
@@ -100,7 +100,7 @@ def test_frequency_bounds_include_dip_centers_at_both_edges():
     magnitude_db = np.array([0, 0, -3, 0, 0, 0, -3, 0, 0], dtype=float)
     found = find_resonances(
         frequencies, magnitude_db, min_Q=None, max_Q=None,
-        min_frequency_hz=3.0, max_frequency_hz=7.0,
+        fmin=3.0, fmax=7.0,
     )
     assert found.resonance_frequencies_hz == [3.0, 7.0]
 
@@ -322,12 +322,12 @@ def test_inverted_q_limits_raise():
 
 
 @pytest.mark.parametrize("bounds", [
-    {"min_frequency_hz": -1},
-    {"max_frequency_hz": np.inf},
-    {"min_frequency_hz": 1.08e9, "max_frequency_hz": 1.02e9},
+    {"fmin": -1},
+    {"fmax": np.inf},
+    {"fmin": 1.08e9, "fmax": 1.02e9},
 ])
 def test_invalid_frequency_bounds_raise(bounds):
-    with pytest.raises(ValueError, match="frequency_hz"):
+    with pytest.raises(ValueError, match="fmin|fmax"):
         find_resonances(*a_sweep(), **bounds)
 
 
@@ -575,7 +575,7 @@ def test_wrapper_applies_frequency_bounds_to_downward_netanal():
     output = a_na_module_output(sweep_direction="downward")
     measured = output["results"]["frequencies"]
     found = find_resonances_in_netanal(
-        output, min_frequency_hz=1.03e9, max_frequency_hz=1.07e9,
+        output, fmin=1.03e9, fmax=1.07e9,
         save=False,
     )
 

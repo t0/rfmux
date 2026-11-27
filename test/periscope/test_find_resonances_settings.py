@@ -12,6 +12,7 @@ from rfmux.tools.periscope.find_resonances_settings_panel import (  # noqa: E402
     DEFAULTS,
     FindResonancesSettingsPanel,
 )
+from rfmux.tools.periscope import settings as periscope_settings  # noqa: E402
 from rfmux.tuning.find_resonances import find_resonances  # noqa: E402
 
 
@@ -89,8 +90,8 @@ def test_frequency_bounds_are_typed_in_mhz_and_saved_in_hz(panel):
     settings.max_frequency_spin.setValue(700.0)
     settings.apply_button.click()
 
-    assert settings.get_parameters()["min_frequency_hz"] == 400e6
-    assert settings.get_parameters()["max_frequency_hz"] == 700e6
+    assert settings.get_parameters()["fmin"] == 400e6
+    assert settings.get_parameters()["fmax"] == 700e6
     restored = panel()
     assert restored.min_frequency_spin.value() == 400.0
     assert restored.max_frequency_spin.value() == 700.0
@@ -100,8 +101,20 @@ def test_frequency_bounds_can_be_cleared_independently(panel):
     settings = panel()
     settings.min_frequency_spin.setValue(400.0)
     settings.apply_button.click()
-    assert settings.get_parameters()["min_frequency_hz"] == 400e6
-    assert settings.get_parameters()["max_frequency_hz"] is None
+    assert settings.get_parameters()["fmin"] == 400e6
+    assert settings.get_parameters()["fmax"] is None
+
+
+def test_previous_saved_frequency_keys_load_as_fmin_and_fmax(panel):
+    periscope_settings.set_find_resonances_parameters({
+        "min_frequency_hz": 400e6, "max_frequency_hz": 700e6,
+    })
+
+    settings = panel()
+    assert settings.get_parameters()["fmin"] == 400e6
+    assert settings.get_parameters()["fmax"] == 700e6
+    assert "min_frequency_hz" not in settings.get_parameters()
+    assert "max_frequency_hz" not in settings.get_parameters()
 
 
 def test_the_isolation_switch_reaches_the_finder(panel):

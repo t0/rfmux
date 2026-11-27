@@ -48,8 +48,8 @@ class FindResonancesSettingsPanel(AnalysisSettingsPanel):
         expected = self.expected_resonances_spin.value()
         return {
             "min_dip_depth_db": self.min_dip_depth_spin.value(),
-            "min_frequency_hz": self.min_frequency_spin.value() * 1e6 or None,
-            "max_frequency_hz": self.max_frequency_spin.value() * 1e6 or None,
+            "fmin": self.min_frequency_spin.value() * 1e6 or None,
+            "fmax": self.max_frequency_spin.value() * 1e6 or None,
             "min_Q": self.min_q_spin.value() or None,
             "max_Q": self.max_q_spin.value() or None,
             "min_separation_hz": (None if self.disable_collision_check.isChecked()
@@ -61,11 +61,15 @@ class FindResonancesSettingsPanel(AnalysisSettingsPanel):
     def set_parameters(self, parameters: dict) -> None:
         """Fill the boxes in, taking anything absent from the library."""
         values = {**DEFAULTS, **parameters}
+        for name, previous_name in (("fmin", "min_frequency_hz"),
+                                    ("fmax", "max_frequency_hz")):
+            if name not in parameters and previous_name in parameters:
+                values[name] = parameters[previous_name]
         for widget in self._inputs:
             widget.blockSignals(True)
         self.min_dip_depth_spin.setValue(values["min_dip_depth_db"])
-        self.min_frequency_spin.setValue((values["min_frequency_hz"] or 0.0) / 1e6)
-        self.max_frequency_spin.setValue((values["max_frequency_hz"] or 0.0) / 1e6)
+        self.min_frequency_spin.setValue((values["fmin"] or 0.0) / 1e6)
+        self.max_frequency_spin.setValue((values["fmax"] or 0.0) / 1e6)
         self.min_q_spin.setValue(values["min_Q"] or 0.0)
         self.max_q_spin.setValue(values["max_Q"] or 0.0)
         separation = values["min_separation_hz"]

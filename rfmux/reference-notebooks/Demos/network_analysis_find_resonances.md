@@ -219,6 +219,9 @@ The finder reads the netanal dB magnitude, inverts the dips, and uses
   Lower it to include shallower dips; raise it to reject smaller features.
 - `min_Q` and `max_Q` set the accepted width range. `min_Q` limits the widest
   dips; `max_Q` limits the narrowest, helping reject single-sample spikes.
+- `fmin` and `fmax` optionally limit the accepted dip-center frequencies in Hz,
+  using inclusive bounds. Leave either as `None` to use that end of the full
+  netanal span. The saved search plot shades measured frequencies outside them.
 - `min_separation_hz` rejects both members of a pair this close or closer.
   The default, `0.0`, only rejects coincident frequencies. Use a positive value
   to reject nearby candidates, or `None` to disable this check.

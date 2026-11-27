@@ -654,11 +654,11 @@ def test_search_plot_marks_saved_frequency_bounds(plotters):
     trace["frequencies"] = np.linspace(1e9, 1.001e9, 101)
     trace["magnitude_db"] = -8 / (1 + ((np.arange(101) - 50) / 3)**2)
     find_resonances_in_netanal(
-        block, min_Q=None, min_frequency_hz=1.0003e9,
-        max_frequency_hz=1.0007e9, save=False,
+        block, min_Q=None, fmin=1.0003e9,
+        fmax=1.0007e9, save=False,
     )
-    assert trace["resonance_search"]["settings"]["min_frequency_hz"] == 1.0003e9
-    assert trace["resonance_search"]["settings"]["max_frequency_hz"] == 1.0007e9
+    assert trace["resonance_search"]["settings"]["fmin"] == 1.0003e9
+    assert trace["resonance_search"]["settings"]["fmax"] == 1.0007e9
 
     plotters.netanal.plot_resonance_search(block)
     panel = plt.gcf().axes[0]
@@ -684,14 +684,31 @@ def test_search_plot_omits_bounds_that_do_not_limit_the_span(plotters):
     trace["frequencies"] = np.linspace(1e9, 1.001e9, 101)
     trace["magnitude_db"] = -8 / (1 + ((np.arange(101) - 50) / 3)**2)
     find_resonances_in_netanal(
-        block, min_Q=None, min_frequency_hz=1e9,
-        max_frequency_hz=1.001e9, save=False,
+        block, min_Q=None, fmin=1e9,
+        fmax=1.001e9, save=False,
     )
 
     plotters.netanal.plot_resonance_search(block)
     panel = plt.gcf().axes[0]
     assert not panel.patches
     assert len(panel.lines) == 1
+
+
+def test_search_plot_reads_previous_saved_frequency_keys(plotters):
+    from rfmux.tuning import find_resonances_in_netanal
+
+    block = netanal_measurement()
+    find_resonances_in_netanal(block, min_Q=None, save=False)
+    saved_settings = block["results"]["resonance_search"]["settings"]
+    saved_settings.pop("fmin")
+    saved_settings.pop("fmax")
+    saved_settings.update({
+        "min_frequency_hz": 599.995e6,
+        "max_frequency_hz": 600.005e6,
+    })
+
+    plotters.netanal.plot_resonance_search(block)
+    assert len(plt.gcf().axes[0].patches) == 2
 
 
 @pytest.mark.parametrize("function", ["plot_magnitude_panels", "plot_iq_panels"])

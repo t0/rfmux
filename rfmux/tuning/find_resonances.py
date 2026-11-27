@@ -358,8 +358,8 @@ def find_resonances(
     min_dip_depth_db: float = 1.0,
     min_Q: float | None = 1e4,
     max_Q: float | None = 1e7,
-    min_frequency_hz: float | None = None,
-    max_frequency_hz: float | None = None,
+    fmin: float | None = None,
+    fmax: float | None = None,
     min_separation_hz: float | None = 0.0,
     require_isolation: bool = True,
     expected_resonances: int | None = None,
@@ -384,7 +384,7 @@ def find_resonances(
         Controls the minimum accepted width: approximately frequency / max_Q
         in Hz. Lower values exclude more narrow dips. None disables this limit.
         Q limits must be positive, with min_Q < max_Q when both are supplied.
-    min_frequency_hz, max_frequency_hz : float or None, default None
+    fmin, fmax : float or None, default None
         Inclusive frequency bounds in Hz for accepted dip centers. None leaves
         that end unbounded. Dip prominence and width use the full trace.
     min_separation_hz : float or None, default 0.0
@@ -461,13 +461,11 @@ def find_resonances(
             f"{who}min_Q={min_Q:g} must be below max_Q={max_Q:g}. min_Q sets the "
             f"widest dip accepted and max_Q the narrowest."
         )
-    for name, bound in (("min_frequency_hz", min_frequency_hz),
-                        ("max_frequency_hz", max_frequency_hz)):
+    for name, bound in (("fmin", fmin), ("fmax", fmax)):
         if bound is not None and (not np.isfinite(bound) or bound < 0):
             raise ValueError(f"{who}{name}={bound}: must be finite and nonnegative or None.")
-    if (min_frequency_hz is not None and max_frequency_hz is not None
-            and min_frequency_hz > max_frequency_hz):
-        raise ValueError(f"{who}min_frequency_hz must not exceed max_frequency_hz.")
+    if fmin is not None and fmax is not None and fmin > fmax:
+        raise ValueError(f"{who}fmin must not exceed fmax.")
     if min_separation_hz is not None and min_separation_hz < 0:
         raise ValueError(
             f"{who}min_separation_hz={min_separation_hz}: must be a separation "
@@ -483,8 +481,8 @@ def find_resonances(
         "min_dip_depth_db": min_dip_depth_db,
         "min_Q": min_Q,
         "max_Q": max_Q,
-        "min_frequency_hz": min_frequency_hz,
-        "max_frequency_hz": max_frequency_hz,
+        "fmin": fmin,
+        "fmax": fmax,
         "min_separation_hz": min_separation_hz,
         "require_isolation": require_isolation,
         "expected_resonances": expected_resonances,
@@ -522,8 +520,8 @@ def find_resonances(
 
     candidates = [
         candidate for candidate in candidates
-        if (min_frequency_hz is None or candidate.frequency_hz >= min_frequency_hz)
-        and (max_frequency_hz is None or candidate.frequency_hz <= max_frequency_hz)
+        if (fmin is None or candidate.frequency_hz >= fmin)
+        and (fmax is None or candidate.frequency_hz <= fmax)
     ]
 
     # -- rejection passes ----------------------------------------------------

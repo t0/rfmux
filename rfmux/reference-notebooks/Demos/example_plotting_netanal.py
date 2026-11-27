@@ -148,10 +148,11 @@ def plot_resonance_search(
         span_min = np.min(trace["frequencies"]) / 1e6
         span_max = np.max(trace["frequencies"]) / 1e6
         shaded = False
-        for name, bound_hz in (
-            ("min", found.settings.get("min_frequency_hz")),
-            ("max", found.settings.get("max_frequency_hz")),
+        for name, key, previous_key in (
+            ("min", "fmin", "min_frequency_hz"),
+            ("max", "fmax", "max_frequency_hz"),
         ):
+            bound_hz = found.settings.get(key, found.settings.get(previous_key))
             if bound_hz is None:
                 continue
             bound = bound_hz / 1e6

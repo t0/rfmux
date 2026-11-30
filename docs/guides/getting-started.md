@@ -175,6 +175,30 @@ Common tags:
 - `!ChannelMappings` - Channel-to-resonator mappings from CSV
 - `!flavour "rfmux.mock"` - Enable mock mode
 
+## Board Power and Thermal Monitor
+
+`rfmux monitor` serves a web page that loads a CRS board and records its
+temperatures, voltages, currents and rail power:
+
+```bash
+rfmux monitor              # then open http://localhost:8765
+rfmux monitor --browser    # open the page in the default browser
+rfmux monitor --port 8766  # use a different port
+```
+
+Enter a serial or the board's IP address and press Start. On each enabled
+module (buttons 1-4, all on by default) the monitor sets the NCO (default
+500 MHz), the maximum DAC scale and 1024 small tones at random frequencies
+across NCO ± 250 MHz. It then reads `dump_housekeeping()` at the Update rate
+(default 2 Hz) until Stop. Stop and Ctrl+C clear the tones on every module.
+Export CSV saves every sample; the Calls tab lists each board call.
+
+**The monitor overwrites the tones, NCO and DAC scale of the modules it
+enables.** Do not run it on a board that is in use.
+
+`rfmux/tools/monitor.py` needs only the Python standard library, so a copy
+of that one file also runs on a machine without rfmux: `python monitor.py`.
+
 ## Network Configuration
 
 For reliable data streaming, you may need to increase UDP receive buffer sizes and configure multicast. See the [Networking Guide](networking.md) for platform-specific instructions.

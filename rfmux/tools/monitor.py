@@ -4,12 +4,14 @@
     python monitor.py [--port 8765] [--browser]    (a copy on its own)
 
 Open http://localhost:8765, enter a serial (or the board's IP address or
-hostname), press Start. On each enabled module the server sets a non-zero
-NCO, the maximum DAC scale current and N_TONES small tones at random
-frequencies across BANDWIDTH_HZ, then records dump_housekeeping() at the
-page's update rate until Stop. A disabled module has no tones, its NCO at
-0 Hz and the DAC scale it had at Start; Stop, and Ctrl+C here, disable
-every module.
+hostname), press Start. The server records dump_housekeeping() at the
+page's update rate until Stop.
+
+Read only (the default) changes nothing on the board. Stress test also
+sets, on each enabled module, a non-zero NCO, the maximum DAC scale
+current and N_TONES small tones at random frequencies across
+BANDWIDTH_HZ. A disabled module has no tones, its NCO at 0 Hz and the
+DAC scale it had at Start; Stop, and Ctrl+C here, disable every module.
 
 The board is driven with tuber calls (JSON over HTTP), the protocol rfmux
 uses; the Calls tab lists them.
@@ -80,7 +82,7 @@ class Board:
 
 state = {"board": None, "thread": None, "halt": threading.Event(), "rows": [],
          "meta": {}, "error": None, "enabled": set(), "dac_scale_start_dbm": {},
-         "rate_hz": 2.0}
+         "rate_hz": 2.0, "stress": False, "nco_hz": None}
 board_lock = threading.Lock()
 
 
@@ -118,7 +120,7 @@ def _stop_poll():
 def _set_module(m: int, on: bool):
     b = state["board"]
     calls = [("clear_channels", (), {"module": m}),
-             ("set_nco_frequency", (state["meta"]["nco_hz"] if on else 0,), {"module": m})]
+             ("set_nco_frequency", (state["nco_hz"] if on else 0,), {"module": m})]
     if on:
         calls.append(("set_dac_scale", (DAC_SCALE_MAX_A, "AMPS"), {"module": m}))
         for ch, f in enumerate(TONE_FREQS_HZ[m - 1], start=1):
@@ -143,27 +145,45 @@ def _set_rate(hz):
 
 
 def start(body: dict) -> dict:
-    entry, nco = str(body["serial"]).strip(), float(body["nco_hz"])
-    if nco == 0:
+    entry, stress = str(body["serial"]).strip(), bool(body.get("stress"))
+    nco = float(body["nco_hz"]) if stress else None
+    if stress and nco == 0:
         raise ValueError("NCO must be non-zero")
     if not re.fullmatch(r"[A-Za-z0-9.:-]+", entry):
         raise ValueError("Serial, IP address or hostname only")
     _set_rate(body["rate_hz"])
     _stop_poll()
-    if state["board"] is not None:
+    if state["stress"]:
         _apply(set())
     # Digits only is a serial; anything else is an IP address or hostname.
     b = Board(f"rfmux{entry}.local" if entry.isdigit() else entry)
     firmware = b.get_firmware_release()["version"]
     starts = b.calls([("get_dac_scale", ("DBM",), {"module": m}) for m in MODULES])
-    state.update(board=b, rows=[], error=None, meta={"nco_hz": nco},
-                 dac_scale_start_dbm=dict(zip(MODULES, starts)))
-    _apply(set(body["modules"]))
-    on = sorted(state["enabled"])
+    state.update(board=b, rows=[], error=None, nco_hz=nco,
+                 dac_scale_start_dbm=dict(zip(MODULES, starts)),
+                 stress=stress, enabled=set())
+    attenuators = b.calls([("get_adc_attenuator", (), {"module": m}) for m in MODULES])
     state["meta"] = {
         "serial": entry,
         "host": b.host,
         "firmware": firmware,
+        "mode": "stress test" if stress else "read only",
+        "dac_scale_dbm": starts,
+        "adc_attenuator_db": attenuators,
+        "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    if stress:
+        _apply(set(body["modules"]))
+        on = sorted(state["enabled"])
+        state["meta"].update(_stress_meta(b, nco, on))
+    state["halt"] = threading.Event()
+    state["thread"] = threading.Thread(target=_poll, args=(b, state["halt"]), daemon=True)
+    state["thread"].start()
+    return state["meta"]
+
+
+def _stress_meta(b: Board, nco: float, on: list) -> dict:
+    return {
         "nco_hz": nco,
         "tones_per_module": N_TONES,
         "tone_band_hz": [nco - BANDWIDTH_HZ / 2, nco + BANDWIDTH_HZ / 2],
@@ -172,27 +192,22 @@ def start(body: dict) -> dict:
         "estimated_peak_fraction": PEAK_FRACTION,
         "dac_scale_on_amps": DAC_SCALE_MAX_A,
         "dac_scale_on_dbm": b.get_dac_scale("DBM", module=on[0]) if on else None,
-        "dac_scale_off_dbm": starts,
-        "adc_attenuator_db": b.calls([("get_adc_attenuator", (), {"module": m}) for m in MODULES]),
-        "started": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
-    state["halt"] = threading.Event()
-    state["thread"] = threading.Thread(target=_poll, args=(b, state["halt"]), daemon=True)
-    state["thread"].start()
-    return state["meta"]
 
 
 def modules(body: dict):
-    if state["board"] is None:
-        raise ValueError("Press Start first")
+    if not state["stress"]:
+        raise ValueError("Modules change the board in Stress test mode only: "
+                         "choose it and press Start")
     _apply(set(body["modules"]))
     return sorted(state["enabled"])
 
 
 def stop(body: dict):
     _stop_poll()
-    if state["board"] is not None:
+    if state["stress"]:
         _apply(set())
+        state["stress"] = False
     return {"stopped": True}
 
 
@@ -285,7 +300,7 @@ def main(argv=None, prog=None):
     except KeyboardInterrupt:
         pass
     finally:
-        if state["board"] is not None:
+        if state["stress"]:
             print("Disabling every module...")
             try:
                 with board_lock:
@@ -344,13 +359,14 @@ code { font:12px ui-monospace, monospace; background:var(--card); border:1px sol
 <header>
   <h1>CRS Power Monitor</h1>
   <label>Serial or IP <input id="serial" placeholder="0109"></label>
+  <label>Mode <select id="mode"><option value="read">Read only</option><option value="stress">Stress test</option></select></label>
   <label>NCO (MHz) <input id="nco" type="number" value="500" step="any"></label>
   <label>Update (Hz) <input id="rate" type="number" value="2" min="0.01" step="any"></label>
   <span class="mods" role="group" aria-label="Modules with a tone">Modules&nbsp;
     <button class="on" data-mod="1" aria-pressed="true">1</button><button class="on" data-mod="2" aria-pressed="true">2</button><button class="on" data-mod="3" aria-pressed="true">3</button><button class="on" data-mod="4" aria-pressed="true">4</button>
   </span>
   <button class="primary" id="start">Start</button>
-  <button id="stop">Stop + clear tones</button>
+  <button id="stop">Stop</button>
   <button id="csv">Export CSV</button>
   <button id="png">Export PNG</button>
   <div id="status">Not connected.</div>
@@ -366,8 +382,11 @@ code { font:12px ui-monospace, monospace; background:var(--card); border:1px sol
     A request is a JSON list of calls POSTed to <code>http://&lt;host&gt;/tuber</code>; the reply lists a
     <code>result</code> or an <code>error</code> for each call.</p>
 
+  <p><b>Read only</b> (the default Mode) makes the read calls of steps 1, 3 and 4 and nothing else: the board is not changed.
+    <b>Stress test</b> also makes the calls of steps 2 and 6, and the Modules buttons and NCO field apply only to it.</p>
+
   <h2>1. Connect (Start)</h2>
-  <p>If a board is already connected, every module on it is first disabled (step 2), which restores its DAC scale.</p>
+  <p>If a stress test is running, every module on its board is first disabled (step 2), which restores its DAC scale.</p>
   <table>
     <tr><th>Call</th><th>Purpose</th></tr>
     <tr><td><code>d.get_firmware_release()</code></td>
@@ -377,7 +396,7 @@ code { font:12px ui-monospace, monospace; background:var(--card); border:1px sol
       <td>Save each module's DAC scale before any change. A disabled module goes back to this value.</td></tr>
   </table>
 
-  <h2>2. Set the tones (Start, and each Modules button press)</h2>
+  <h2>2. Set the tones (Stress test: Start, and each Modules button press)</h2>
   <p>For each <b>enabled</b> module m (the Modules buttons; any of 1–4, or none):</p>
   <table>
     <tr><th>Call</th><th>Purpose</th></tr>
@@ -404,8 +423,8 @@ code { font:12px ui-monospace, monospace; background:var(--card); border:1px sol
   <table>
     <tr><th>Call</th><th>Saved as</th></tr>
     <tr><td><code>d.get_firmware_release()</code></td><td><code>firmware</code></td></tr>
-    <tr><td><code>d.get_dac_scale("DBM", module=&lt;first enabled module&gt;)</code></td><td><code>dac_scale_on_dbm</code> (the maximum, in dBm; empty if no module is enabled), with <code>dac_scale_on_amps</code> = 0.0405</td></tr>
-    <tr><td>Values saved in step 1</td><td><code>dac_scale_off_dbm</code> (one value per module)</td></tr>
+    <tr><td>Values saved in step 1</td><td><code>dac_scale_dbm</code> (one value per module)</td></tr>
+    <tr><td>Stress test: <code>d.get_dac_scale("DBM", module=&lt;first enabled module&gt;)</code></td><td><code>dac_scale_on_dbm</code> (the maximum, in dBm; empty if no module is enabled), with <code>dac_scale_on_amps</code> = 0.0405</td></tr>
     <tr><td><code>d.get_adc_attenuator(module=m)</code></td><td><code>adc_attenuator_db</code> (one value per module)</td></tr>
   </table>
   <p>These go in the <code>#</code> header lines of the CSV.</p>
@@ -445,7 +464,7 @@ code { font:12px ui-monospace, monospace; background:var(--card); border:1px sol
     <tr><td>Temperature reference lines</td><td>70 °C (dotted) and 80 °C (dashed): the board and die maximums in <code>rfmux/tools/qc/test_crs_housekeeping.py</code>.</td></tr>
   </table>
 
-  <h2>6. Stop + clear tones, or Ctrl+C in the monitor's window (disables every module m = 1–4)</h2>
+  <h2>6. Stress test: Stop, or Ctrl+C in the monitor's window (disables every module m = 1–4)</h2>
   <table>
     <tr><th>Call</th><th>Purpose</th></tr>
     <tr><td><code>d.clear_channels(module=m)</code></td><td>Remove the tones.</td></tr>
@@ -482,6 +501,13 @@ function showModules(on) {
   }
 }
 const modText = on => on.length ? "modules " + on.join(", ") : "no modules";
+const stress = () => $("mode").value === "stress";
+function showMode() {
+  for (const b of modButtons) b.disabled = !stress();
+  $("nco").disabled = !stress();
+}
+$("mode").onchange = showMode;
+showMode();
 
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 function layout(id) {
@@ -536,6 +562,7 @@ async function poll() {
     connected = !!m.serial;
     if (connected) showModules(d.enabled);
     status(d.error ? "Read error: " + d.error :
+      m.serial && !m.tones_per_module ? `${d.running ? "Recording" : "Stopped"} · ${m.serial} · ${m.firmware} · read only · ${rows.length} samples` :
       m.serial ? `${d.running ? "Recording" : "Stopped"} · ${m.serial} · ${m.firmware} · NCO ${m.nco_hz / 1e6} MHz · ${m.tones_per_module} tones of ${m.tone_amplitude.toFixed(4)} across ${m.tone_band_hz.map(f => f / 1e6).join("–")} MHz, DAC scale ${m.dac_scale_on_amps * 1e3} mA, on ${modText(d.enabled)} · ${rows.length} samples`
                : "Not connected.", !!d.error);
     if (d.rows.length) redraw();
@@ -547,9 +574,9 @@ function status(msg, err = false) { $("status").textContent = msg; $("status").c
 $("start").onclick = async () => {
   const serial = $("serial").value.trim();
   if (!serial) return status("Enter a serial number or IP address.", true);
-  status(`Connecting to ${serial} and setting tones…`);
+  status(stress() ? `Connecting to ${serial} and setting tones…` : `Connecting to ${serial}…`);
   const r = await fetch("/api/start", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ serial, nco_hz: parseFloat($("nco").value) * 1e6, modules: selected(), rate_hz: rateHz() }) });
+    body: JSON.stringify({ serial, stress: stress(), nco_hz: parseFloat($("nco").value) * 1e6, modules: selected(), rate_hz: rateHz() }) });
   if (!r.ok) return status("Start failed: " + await r.text(), true);
   rows = []; keys = {};
   for (const id in PLOTS) Plotly.purge(id);
@@ -561,7 +588,7 @@ for (const b of modButtons) b.onclick = async () => {
   modButtons.forEach(x => x.disabled = true);
   const r = await fetch("/api/modules", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ modules: selected() }) });
-  modButtons.forEach(x => x.disabled = false);
+  showMode();
   if (!r.ok) status("Module change failed: " + await r.text(), true);
   poll();
 };

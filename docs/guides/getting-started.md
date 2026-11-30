@@ -186,15 +186,19 @@ rfmux monitor --browser    # open the page in the default browser
 rfmux monitor --port 8766  # use a different port
 ```
 
-Enter a serial or the board's IP address and press Start. On each enabled
-module (buttons 1-4, all on by default) the monitor sets the NCO (default
-500 MHz), the maximum DAC scale and 1024 small tones at random frequencies
-across NCO ± 250 MHz. It then reads `dump_housekeeping()` at the Update rate
-(default 2 Hz) until Stop. Stop and Ctrl+C clear the tones on every module.
+Enter a serial or the board's IP address and press Start. The monitor
+reads `dump_housekeeping()` at the Update rate (default 2 Hz) until Stop.
 Export CSV saves every sample; the Calls tab lists each board call.
 
-**The monitor overwrites the tones, NCO and DAC scale of the modules it
-enables.** Do not run it on a board that is in use.
+The Mode is Read only by default: the monitor only reads, and the board is
+not changed. Stress test also sets, on each enabled module (buttons 1-4),
+the NCO (default 500 MHz), the maximum DAC scale and 1024 small tones at
+random frequencies across NCO ± 250 MHz.
+
+**A stress test clears the tones on every module, enabled or not, and sets
+the NCO of each module it does not enable to 0 Hz. Stop and Ctrl+C clear
+every module and set its NCO to 0 Hz; only the DAC scale is restored.** Do
+not run a stress test on a board that is in use.
 
 `rfmux/tools/monitor.py` needs only the Python standard library, so a copy
 of that one file also runs on a machine without rfmux: `python monitor.py`.

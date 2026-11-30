@@ -11,7 +11,7 @@ from .utils import * # Imports QtCore, QThread, QObject, pyqtSignal, QRunnable,
 from rfmux.core.transferfunctions import exp_bin_noise_data # Import exponential binning function
 from rfmux.pulse_capture.sources import _set_receive_timeout
 from rfmux.tuning.find_resonances import find_resonances_in_netanal
-from rfmux.tuning.fits import fit_sweeps, fit_sweeps_at_bias_amplitude
+from rfmux.tuning.fits import fit_sweeps, select_sweeps_at_amplitude
 from rfmux.tuning.bias import find_bias_points
 from rfmux.core.dac_scale import dac_scale_setting_dbm
 from rfmux.core.transferfunctions import BALUN_LOSS_DB
@@ -766,7 +766,7 @@ class FindResonancesTask(QtCore.QThread):
 
 class RunFitsSignals(QObject):
     progress = pyqtSignal(int, int)             # sweeps fitted, sweeps to fit
-    completed = pyqtSignal(object)              # fit report dictionary
+    completed = pyqtSignal()
     error = pyqtSignal(str)
 
 
@@ -777,8 +777,7 @@ class RunFitsTask(QtCore.QThread):
     simulator, so a schedule over a real array is minutes. Hence a thread, a
     per-sweep progress count, and a button that goes dead while it runs.
 
-    The fits go into the sweep entries the panel already holds -- that is what
-    ``fit_sweeps`` does -- so there is nothing to hand back but the report.
+    The panel adopts the fitted copy when the task completes.
     """
 
     def __init__(self, ms_module_output: dict, models, amplitude_choice,
@@ -797,27 +796,27 @@ class RunFitsTask(QtCore.QThread):
         try:
             # save=False: the panel re-saves through store, so the fitters'
             # autosave cannot put a second copy in a second place.
+            sections = None
+            iterations = self.amplitude_choice
             if self.amplitude_choice == "bias":
-                report = fit_sweeps_at_bias_amplitude(
-                    self.ms_module_output, models=self.models, save=False,
-                    progress_callback=self._progress)
-            else:
-                report = fit_sweeps(
-                    self.ms_module_output, models=self.models,
-                    iterations=self.amplitude_choice,
-                    save=False, progress_callback=self._progress)
+                sections = select_sweeps_at_amplitude(self.ms_module_output)
+                iterations = None
+            fit_sweeps(
+                self.ms_module_output, models=self.models, sections=sections,
+                iterations=iterations, save=False,
+                progress_callback=self._progress)
         except Exception as e:
             traceback.print_exc(file=sys.stderr)
             self.signals.error.emit(f"{type(e).__name__}: {e}")
             return
-        self.signals.completed.emit(report)
+        self.signals.completed.emit()
 
     def _progress(self, completed, total):
         self.signals.progress.emit(int(completed), int(total))
 
 
 class FindBiasSignals(QObject):
-    completed = pyqtSignal(object)              # the BiasReport
+    completed = pyqtSignal()
     error = pyqtSignal(str)
 
 
@@ -830,8 +829,7 @@ class FindBiasTask(QtCore.QThread):
     any from -- but long enough that running it on the GUI thread would freeze
     the window, so it gets a thread and the button goes dead while it runs.
 
-    The report carries the new catalog, and the sweeps come back carrying
-    ``bias_report``; the panel does the saving.
+    The sweeps carry ``bias_report`` with the new catalog; the panel saves them.
     """
 
     def __init__(self, ms_module_output: dict, parameters: dict,
@@ -847,13 +845,13 @@ class FindBiasTask(QtCore.QThread):
         try:
             # save=False: the panel re-saves through store, so the finder's
             # autosave cannot put a second copy in a second place.
-            report = find_bias_points(self.ms_module_output, save=False,
-                                      **self.parameters)
+            find_bias_points(self.ms_module_output, save=False,
+                             **self.parameters)
         except Exception as e:
             traceback.print_exc(file=sys.stderr)
             self.signals.error.emit(f"{type(e).__name__}: {e}")
             return
-        self.signals.completed.emit(report)
+        self.signals.completed.emit()
 
 
 class ApplyBiasSignals(QObject):

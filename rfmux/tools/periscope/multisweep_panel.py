@@ -1127,7 +1127,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         self._show_fit_status(
             f"Fitting... {100 * completed // max(1, total)}%", transient=False)
 
-    def _fits_completed(self, report):
+    def _fits_completed(self):
         """The fits are in the sweeps the panel holds: draw them, and re-save.
 
         The status line says only that the run finished: what the fits found,
@@ -1204,10 +1204,11 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         if transient:
             self._bias_status_timer.start(STATUS_MESSAGE_MS)
 
-    def _bias_found(self, report):
+    def _bias_found(self):
         """The report's catalog is the array now: hold it, draw it, re-save."""
         self._set_analysis_enabled(True)
         self._adopt_sweeps(self._find_bias_task.ms_module_output)
+        report = BiasReport.from_dict(self.module_sweeps["bias_report"])
         self.bias_report = report
         self.catalog = report.catalog
         self._refresh_catalog_editor()

@@ -367,16 +367,19 @@ can be labelled **not checked**. Each trace shows received power in dBm minus
 its recorded per-tone drive power in dBm. The resulting dB values account for
 the different drive powers while preserving changes in transmission.
 
-`find_bias_points()` performs those steps for every resonator and returns a
-`BiasReport` with a new catalog. This `BiasReport` is also saved into the
-existing multisweep file. It rounds bias frequencies onto the tone grid
-and measures IQ derivatives there from the selected sweep. Those derivatives
+`find_bias_points()` performs those steps for every resonator and stores a
+new catalog and findings under `bias_report` in the measurement. Read them
+with `BiasReport.from_dict()`. Saving updates the existing multisweep file.
+The finder rounds bias frequencies onto the tone grid and measures IQ
+derivatives there from the selected sweep. Those derivatives
 supply the catalog's `df_calibration`; no separate calibration measurement or
 phase rotation is performed by this call. The input catalog is preserved under
 `'call_params'`.
 
 ```python
-bias_report = find_bias_points(amplitude_sweeps[module_id], **BIAS_SETTINGS, save=True)
+from rfmux.tuning import BiasReport
+find_bias_points(amplitude_sweeps[module_id], **BIAS_SETTINGS, save=True)
+bias_report = BiasReport.from_dict(amplitude_sweeps[module_id]["bias_report"])
 print(bias_report)
 print(bias_report.catalog)
 
@@ -402,10 +405,11 @@ fig, axes = plt.subplots(
     sharex=True, sharey=True, squeeze=False, constrained_layout=True,
 )
 for ax, finding in zip(axes.flat, bias_report.findings):
-    entry = bias_report.catalog[finding.name].bias.bias_sweep
+    bias = bias_report.catalog[finding.name].bias
+    entry = bias.bias_sweep
     offset = (entry["frequencies"] - finding.frequency_hz) / 1e3
     ax.plot(offset, (convert_volts_to_dbm(np.abs(entry["iq_volts"]))
-                 - entry["sweep_amplitude_dbm"]), lw=1.2)
+                 - bias.bias_power_dbm), lw=1.2)
     ax.axvline(0, color="black", ls=":", lw=1)
     ax.set_title(f"{finding.name}: amplitude {finding.amplitude:g}"
                  f"{' (flagged)' if finding.flagged_because else ''}", fontsize=10)

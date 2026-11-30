@@ -14,7 +14,7 @@ from rfmux.tuning.fits import (
     fit_section,
     fit_skewed,
     fit_sweeps,
-    fit_sweeps_at_bias_amplitude,
+    select_sweeps_at_amplitude,
     gain_corrected_iq,
     guess_p0_nonlinear,
     nonlinear_iq,
@@ -170,21 +170,19 @@ def test_nothing_derivable_from_the_stored_numbers_is_stored():
     entry = a_sweep()
     fit_section(entry)
 
-    assert set(entry["fits"]["skewed"]) == {"params", "errors", "failed_because"}
+    assert set(entry["fits"]["skewed"]) == {"params", "errors", "failed_because", "normalized"}
     assert set(entry["fits"]["nonlinear"]) == {
         "params", "errors", "residual", "gain", "failed_because"
     }
     assert set(entry["fits"]["circle"]) == {"center", "radius", "failed_because"}
 
 
-def test_the_settings_come_back_on_the_report_rather_than_on_every_entry():
+def test_batch_fitting_returns_none_and_stores_normalization():
     sweeps = a_multisweep()
-    report = fit_sweeps(sweeps, models=("skewed",), approx_Qr=3e4)
-
-    assert report["settings"]["approx_Qr"] == 3e4
-    assert report["settings"]["module"] == 2
-    entry = sweeps["results"][0]["upward"]["R0001"]
-    assert "settings" not in entry["fits"]["skewed"]
+    assert fit_sweeps(sweeps, models=("skewed",), normalize=False) is None
+    fit = sweeps["results"][0]["upward"]["R0001"]["fits"]["skewed"]
+    assert fit["normalized"] is False
+    assert "settings" not in fit
 
 
 # ─── the fitters find what was planted ────────────────────────────────────────
@@ -317,13 +315,10 @@ def test_one_malformed_entry_does_not_throw_away_the_rest_of_the_batch():
     sweeps = a_multisweep(
         {"good": a_sweep(), "bad": {"frequencies": None, "iq_counts": None}}
     )
-
-    report = fit_sweeps(sweeps, models=("circle",))
-
-    successful = [f["name"] for f in report["fits"] if f["failed_because"] is None]
-    failed = [f for f in report["fits"] if f["failed_because"] is not None]
-    assert successful == ["good"]
-    assert "nothing to fit" in failed[0]["failed_because"]
+    fit_sweeps(sweeps, models=("circle",))
+    entries = sweeps["results"][0]["upward"]
+    assert entries["good"]["fits"]["circle"]["failed_because"] is None
+    assert "nothing to fit" in entries["bad"]["fits"]["circle"]["failed_because"]
 
 
 def test_mismatched_arrays_are_the_callers_mistake_and_raise():
@@ -470,48 +465,42 @@ def test_asking_for_the_circle_fits_parameters_says_it_has_none():
 # ─── what gets fitted ─────────────────────────────────────────────────────────
 
 
+def fitted_coordinates(sweeps):
+    return {
+        (step, direction, name, model)
+        for step, directions in sweeps["results"].items()
+        for direction, entries in directions.items()
+        for name, entry in entries.items()
+        for model in entry.get("fits", {})
+    }
+
+
 def test_a_single_multisweep_is_fitted_as_one_iteration():
-    """Which is what it is: one amplitude step, in one direction."""
-    sweeps = a_multisweep({"R0001": a_sweep(), "R0002": a_sweep()},
-                          direction="downward")
-
-    report = fit_sweeps(sweeps, models=("circle",))
-
-    assert len(report["fits"]) == 2
-    assert {f["iteration"] for f in report["fits"]} == {0}
-    assert {f["direction"] for f in report["fits"]} == {"downward"}
+    sweeps = a_multisweep({"R0001": a_sweep(), "R0002": a_sweep()}, direction="downward")
+    fit_sweeps(sweeps, models=("circle",))
+    assert fitted_coordinates(sweeps) == {(0, "downward", name, "circle") for name in ("R0001", "R0002")}
 
 
 def test_a_packed_schedule_is_fitted_across_every_iteration_and_direction():
     sweeps = a_schedule()
-
-    report = fit_sweeps(sweeps, models=("circle",))
-
-    # 2 resonators x 3 amplitude steps x 2 directions
-    assert len(report["fits"]) == 12
-    assert {f["iteration"] for f in report["fits"]} == {0, 1, 2}
-    assert {f["direction"] for f in report["fits"]} == {"upward", "downward"}
+    fit_sweeps(sweeps, models=("circle",))
+    assert fitted_coordinates(sweeps) == {
+        (step, direction, name, "circle")
+        for step in range(3) for direction in ("upward", "downward")
+        for name in ("R0001", "R0002")
+    }
 
 
 def test_the_selection_arguments_narrow_what_is_fitted():
     sweeps = a_schedule()
-
-    report = fit_sweeps(
-        sweeps, models=("circle",), names="R0001", iterations=1, directions="upward"
-    )
-
-    assert len(report["fits"]) == 1
-    row = report["fits"][0]
-    assert (row["name"], row["iteration"]) == ("R0001", 1)
-    assert "fits" not in sweeps["results"][0]["upward"]["R0001"]
+    fit_sweeps(sweeps, models=("circle",), names="R0001", iterations=1, directions="upward")
+    assert fitted_coordinates(sweeps) == {(1, "upward", "R0001", "circle")}
 
 
 def test_a_single_name_is_one_name_and_not_a_sequence_of_characters():
     sweeps = a_schedule(directions=("upward",))
-
-    report = fit_sweeps(sweeps, models=("circle",), names="R0001")
-
-    assert {f["name"] for f in report["fits"]} == {"R0001"}
+    fit_sweeps(sweeps, models=("circle",), names="R0001")
+    assert fitted_coordinates(sweeps) == {(i, "upward", "R0001", "circle") for i in range(3)}
 
 
 def test_a_name_that_was_not_swept_says_which_ones_were():
@@ -525,11 +514,9 @@ def test_a_filter_that_selects_nothing_says_what_there_was():
 
 
 def test_iteration_zero_selects_the_one_sweep_a_multisweep_has():
-    """Rather than being refused as a filter that does not apply: a single
-    sweep has an iteration like any other, it just has one."""
-    report = fit_sweeps(a_multisweep(), models=("circle",), iterations=0)
-
-    assert {f["iteration"] for f in report["fits"]} == {0}
+    sweeps = a_multisweep()
+    fit_sweeps(sweeps, models=("circle",), iterations=0)
+    assert fitted_coordinates(sweeps) == {(0, "upward", "R0001", "circle")}
 
 
 def test_an_iteration_a_single_sweep_does_not_have_says_what_it_has():
@@ -574,69 +561,53 @@ def test_an_unknown_model_names_the_ones_that_exist():
 
 def test_fitting_at_the_bias_amplitude_picks_one_iteration_per_resonator():
     sweeps = a_schedule(directions=("upward",))
-
-    report = fit_sweeps_at_bias_amplitude(sweeps, models=("circle",))
-
-    # ramp(1e-3, 4e-3, 3) is [1e-3, 2.5e-3, 4e-3]; R0001 is biased at 2e-3 and
-    # R0002 at 4e-3, so they are matched to different steps of the same schedule.
-    at = {f["name"]: f["iteration"] for f in report["fits"]}
-    assert at == {"R0001": 1, "R0002": 2}
+    selected = select_sweeps_at_amplitude(sweeps)
+    assert fit_sweeps(sweeps, sections=selected, models=("circle",)) is None
+    assert fitted_coordinates(sweeps) == {
+        (1, "upward", "R0001", "circle"), (2, "upward", "R0002", "circle")
+    }
 
 
 def test_an_explicit_amplitude_overrides_the_catalogs_bias_amplitudes():
     sweeps = a_schedule(directions=("upward",))
-
-    report = fit_sweeps_at_bias_amplitude(
-        sweeps, amplitude=1e-3, models=("circle",)
-    )
-
-    assert {f["iteration"] for f in report["fits"]} == {0}
+    selected = select_sweeps_at_amplitude(sweeps, amplitude=1e-3)
+    fit_sweeps(sweeps, sections=selected, models=("circle",))
+    assert fitted_coordinates(sweeps) == {(0, "upward", name, "circle") for name in ("R0001", "R0002")}
 
 
 def test_a_single_multisweep_matches_the_one_iteration_it_has():
-    """Nearest wins over a set of one, as it does over a schedule that does not
-    bracket the bias amplitude — see find_iteration_matching_amplitude."""
-    report = fit_sweeps_at_bias_amplitude(a_multisweep(), models=("circle",))
-
-    assert {f["iteration"] for f in report["fits"]} == {0}
-
-
-# ─── the report ───────────────────────────────────────────────────────────────
+    sweeps = a_multisweep()
+    selected = select_sweeps_at_amplitude(sweeps)
+    fit_sweeps(sweeps, sections=selected, models=("circle",))
+    assert fitted_coordinates(sweeps) == {(0, "upward", "R0001", "circle")}
 
 
-def test_the_report_counts_each_model_separately():
+# ─── stored results ───────────────────────────────────────────────────────────────
+
+
+def test_each_selected_model_is_stored():
     sweeps = a_schedule(directions=("upward",))
+    fit_sweeps(sweeps, models=("skewed", "circle"))
+    assert fitted_coordinates(sweeps) == {
+        (step, "upward", name, model) for step in range(3)
+        for name in ("R0001", "R0002") for model in ("skewed", "circle")
+    }
 
-    report = fit_sweeps(sweeps, models=("skewed", "circle"))
 
-    assert sum(f["model"] == "skewed" for f in report["fits"]) == 6
-    assert sum(f["model"] == "circle" for f in report["fits"]) == 6
-    assert len(report["fits"]) == 12
-
-
-def test_the_report_says_where_a_failure_was_as_well_as_why():
+def test_malformed_section_records_failure_and_normalization():
     sweeps = a_multisweep({"R0001": {"frequencies": None, "iq_counts": None}})
-
-    report = fit_sweeps(sweeps, models=("circle",))
-
-    assert report["fits"] == [{
-        "name": "R0001", "model": "circle", "iteration": 0,
-        "direction": "upward",
-        "failed_because": report["fits"][0]["failed_because"],
-    }]
-    assert "nothing to fit" in report["fits"][0]["failed_because"]
+    fit_sweeps(sweeps, models=("skewed",), normalize=False)
+    fit = sweeps["results"][0]["upward"]["R0001"]["fits"]["skewed"]
+    assert "nothing to fit" in fit["failed_because"]
+    assert fit["normalized"] is False
 
 
-def test_the_report_labels_a_schedule_fit_with_both_of_its_coordinates():
+def test_selection_fits_both_directions():
     sweeps = a_schedule()
-
-    report = fit_sweeps(sweeps, models=("circle",), names="R0001", iterations=2)
-
-    assert [(f["name"], f["iteration"], f["direction"])
-            for f in report["fits"]] == [
-        ("R0001", 2, "upward"),
-        ("R0001", 2, "downward"),
-    ]
+    fit_sweeps(sweeps, models=("circle",), names="R0001", iterations=2)
+    assert fitted_coordinates(sweeps) == {
+        (2, direction, "R0001", "circle") for direction in ("upward", "downward")
+    }
 
 
 def test_progress_is_reported_per_sweep_and_not_per_fit():
@@ -655,23 +626,24 @@ def test_progress_is_reported_per_sweep_and_not_per_fit():
 # ─── Persistence ──────────────────────────────────────────────────────────────
 
 
-def test_a_report_can_be_saved_directly_as_json():
-    import json
+def test_subset_fits_keep_their_own_normalization():
+    sweeps = a_schedule(directions=("upward",))
+    fit_sweeps(sweeps, models=("skewed",), iterations=0, normalize=False)
+    fit_sweeps(sweeps, models=("skewed",), iterations=1, normalize=True)
+    for name in ("R0001", "R0002"):
+        assert sweeps["results"][0]["upward"][name]["fits"]["skewed"]["normalized"] is False
+        assert sweeps["results"][1]["upward"][name]["fits"]["skewed"]["normalized"] is True
+        assert "fits" not in sweeps["results"][2]["upward"][name]
 
-    report = fit_sweeps(a_multisweep(), models=("circle",), save=False)
-    assert json.loads(json.dumps(report)) == report
 
-
-def test_a_report_keeps_the_serialized_shape():
-    report = fit_sweeps(a_multisweep(), models=("circle",), save=False)
-
-    assert set(report) == {"schema_version", "fits", "settings"}
-    assert report["schema_version"] == 1
-    assert report["settings"]["models"] == ["circle"]
-    assert report["fits"][0] == {
-        "name": "R0001", "model": "circle", "iteration": 0,
-        "direction": "upward", "failed_because": None,
-    }
+def test_refitting_replaces_only_the_selected_models_metadata():
+    entry = a_sweep()
+    fit_section(entry, models=("skewed",), normalize=False)
+    fit_section(entry, models=("circle",))
+    assert entry["fits"]["skewed"]["normalized"] is False
+    fit_section(entry, models=("skewed",), normalize=True)
+    assert entry["fits"]["skewed"]["normalized"] is True
+    assert "circle" in entry["fits"]
 
 
 def test_collecting_an_empty_selection_returns_no_rows():
@@ -692,10 +664,13 @@ def test_fitting_saves_the_sweeps_over_the_file_they_came_from(tmp_path):
         sweeps = a_multisweep()
         first = store.save(sweeps, "multisweep", label="cooldown3")
 
-        fit_sweeps(sweeps, models=("circle", "skewed"), save=True)
+        selected = select_sweeps_at_amplitude(sweeps)
+        fit_sweeps(sweeps, sections=selected, models=("circle", "skewed"),
+                   normalize=False, save=True)
 
         assert list(first.parent.glob("*.pkl")) == [first]
         entry = store.load(first)["results"][0]["upward"]["R0001"]
+        assert entry["fits"]["skewed"]["normalized"] is False
         assert "circle" in entry["fits"]
         errors = entry["fits"]["skewed"]["errors"]
         assert errors == sweeps["results"][0]["upward"]["R0001"]["fits"]["skewed"]["errors"]
@@ -711,10 +686,9 @@ def test_malformed_refit_replaces_stored_success(model):
     assert entry["fits"][model]["failed_because"] is None
     entry["frequencies"] = None
 
-    report = fit_sweeps(a_multisweep({"R0001": entry}), models=(model,), save=False)
+    fit_sweeps(a_multisweep({"R0001": entry}), models=(model,), save=False)
 
     stored = entry["fits"][model]
-    assert stored["failed_because"] == report["fits"][0]["failed_because"]
     assert stored["failed_because"] is not None
     assert stored["center" if model == "circle" else "params"] is None
 
@@ -727,13 +701,12 @@ def test_model_exception_preserves_other_model_outcomes(monkeypatch):
 
     entry = a_sweep()
     monkeypatch.setitem(fits._FITTERS, "nonlinear", fail)
-    report = fit_sweeps(a_multisweep({"R0001": entry}), save=False)
+    fit_sweeps(a_multisweep({"R0001": entry}), save=False)
 
     assert entry["fits"]["skewed"]["failed_because"] is None
     assert entry["fits"]["circle"]["failed_because"] is None
     assert entry["fits"]["nonlinear"]["params"] is None
-    for row in report["fits"]:
-        assert row["failed_because"] == entry["fits"][row["model"]]["failed_because"]
+    assert entry["fits"]["nonlinear"]["failed_because"] == "ValueError: invalid model input"
 
 
 def test_nonlinear_q_guess_uses_crossings_adjacent_to_dip():
@@ -751,3 +724,53 @@ def test_nonlinear_q_guess_defaults_when_one_crossing_is_missing():
 def test_gain_cancellation_reports_small_estimate_not_zero_endpoints():
     with pytest.raises(FitFailed, match="endpoint gain is too small"):
         remove_gain(np.arange(4), np.array([1, 1, -1, -1], dtype=complex))
+
+
+def test_amplitude_selection_returns_shared_unfitted_sections():
+    sweeps = a_schedule()
+    selected = select_sweeps_at_amplitude(
+        sweeps, names="R0001", directions="downward")
+    assert len(selected) == 1
+    assert selected[0] is sweeps["results"][1]["downward"]["R0001"]
+    assert fitted_coordinates(sweeps) == set()
+
+
+def test_explicit_sections_accumulate_fits_and_deduplicate_progress():
+    sweeps = a_schedule()
+    first = sweeps["results"][0]["upward"]["R0001"]
+    second = sweeps["results"][2]["downward"]["R0002"]
+    ticks = []
+    fit_sweeps(sweeps, sections=[second, first, second], models=("circle",),
+               progress_callback=lambda done, total: ticks.append((done, total)))
+    fit_sweeps(sweeps, sections=[first], models=("skewed",))
+    assert fitted_coordinates(sweeps) == {
+        (0, "upward", "R0001", "circle"),
+        (0, "upward", "R0001", "skewed"),
+        (2, "downward", "R0002", "circle"),
+    }
+    assert ticks == [(1, 2), (2, 2)]
+
+
+def test_explicit_sections_intersect_with_other_filters():
+    sweeps = a_schedule()
+    selected = select_sweeps_at_amplitude(sweeps)
+    fit_sweeps(sweeps, sections=selected, names="R0001", iterations=1,
+               directions="upward", models=("circle",))
+    assert fitted_coordinates(sweeps) == {(1, "upward", "R0001", "circle")}
+    with pytest.raises(ValueError, match="Nothing to fit"):
+        fit_sweeps(sweeps, sections=selected, iterations=0)
+
+
+def test_empty_explicit_selection_does_not_fit_everything():
+    sweeps = a_schedule()
+    with pytest.raises(ValueError, match="sections is empty"):
+        fit_sweeps(sweeps, sections=[])
+    assert fitted_coordinates(sweeps) == set()
+
+
+def test_foreign_sections_are_rejected_before_fitting():
+    sweeps = a_multisweep()
+    own = sweeps["results"][0]["upward"]["R0001"]
+    with pytest.raises(ValueError, match="original sweep entries"):
+        fit_sweeps(sweeps, sections=[own, dict(own)])
+    assert fitted_coordinates(sweeps) == set()

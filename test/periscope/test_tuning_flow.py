@@ -1532,6 +1532,22 @@ def test_the_fit_tab_draws_the_model_over_the_measurement(board, qt_app):
         assert len(model_x) == MODEL_OVERSAMPLE * len(sweep["frequencies"])
         assert np.allclose(np.interp(x, model_x, model_y), y, atol=0.05)
 
+    # The same skewed curve stored in counts must draw on the same axes.
+    from rfmux.tools.periscope.multisweep_grid_helpers import model_in_counts
+    before_x, before_y = model_in_counts(sweep, "skewed")
+    stored = sweep["fits"]["skewed"]
+    stored["params"]["A"] *= abs(sweep["iq_counts"][-1])
+    stored["normalized"] = False
+    after_x, after_y = model_in_counts(sweep, "skewed")
+    np.testing.assert_allclose(after_x, before_x)
+    np.testing.assert_allclose(after_y, before_y)
+    panel._redraw_plots()
+    _show_fit_model(panel, "skewed")
+    measured, fit = _grid_curves(panel, tab_idx=FIT_TAB)[0]
+    x, y = measured.getData()
+    model_x, model_y = fit.getData()
+    assert np.allclose(np.interp(x, model_x, model_y), y, atol=0.05)
+
 
 def _show_fit_model(panel, model):
     """Pick the model the Fit Results tab draws."""
@@ -2221,7 +2237,8 @@ def test_a_clean_run_says_so_and_then_stops_saying_it(board, qt_app, swept_conta
     panel = _panel_showing(swept_container, board)
     _find_bias(panel, qt_app)
     report = _with_the_flags_cleared(panel)
-    panel._bias_found(report)
+    panel._find_bias_task.ms_module_output["bias_report"] = report.to_dict()
+    panel._bias_found()
 
     assert panel.bias_status_label.text() == f"Bias found (0 of {len(report.good)} flagged)"
     assert TABLEAU10_COLORS[2] in panel.bias_status_label.styleSheet()

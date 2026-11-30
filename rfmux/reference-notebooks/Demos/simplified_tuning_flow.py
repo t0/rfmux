@@ -157,9 +157,10 @@ async def run_algorithm_flow(
         sweep_direction=("upward", "downward"),
         save=True, label="tuning_amplitudes")
     ms_module_output = multisweep_output[module_id]
-    report = find_bias_points(
+    find_bias_points(
         ms_module_output, **BIAS_SETTINGS,
         amplitude_method="derivative" if created_mock else "both", save=True)
+    report = BiasReport.from_dict(ms_module_output["bias_report"])
     print(f"Saved amplitude scan and bias report: {store.saved_path(ms_module_output)}")
     print(f"Bias report: {len(report.findings)} points, {len(report.flagged)} flagged")
     for finding in report.findings:

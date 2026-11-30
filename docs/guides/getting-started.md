@@ -125,7 +125,7 @@ analysis, sweep each resonator at several readout powers, and let
 saves a `bias_catalog` file of what it applied.
 
 ```python
-from rfmux.tuning import (AmplitudeSchedule, find_bias_points,
+from rfmux.tuning import (AmplitudeSchedule, BiasReport, find_bias_points,
                           find_resonances_in_netanal)
 
 module_id = crs.module[1].index()
@@ -137,7 +137,8 @@ sweeps = await crs.multisweep(
     amp=AmplitudeSchedule.ramp(0.002, 0.032, 5),
     sweep_direction=("upward", "downward"),
 )
-report = find_bias_points(sweeps[module_id])
+find_bias_points(sweeps[module_id])
+report = BiasReport.from_dict(sweeps[module_id]["bias_report"])
 bias_path = await crs.apply_bias(report.catalog)
 
 # Each bias point: frequency_hz, amplitude, bias_power_dbm, dI_df and dQ_df,

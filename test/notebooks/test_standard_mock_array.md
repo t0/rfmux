@@ -163,8 +163,7 @@ multisweep_output = await crs.multisweep(
 timings["multisweep"] = time.perf_counter() - t
 ms_module_output = multisweep_output[crs.module[MODULE].index()]
 
-report = fit_sweeps(ms_module_output)
-print(report)
+fit_sweeps(ms_module_output)
 sections = ms_module_output["results"][0]["upward"]
 print(f"\n{'name':6s} {'fr MHz':>12s} {'Qr':>9s} {'Qi':>9s} {'depth dB':>9s} {'a':>7s}")
 for name in catalog.names():
@@ -174,7 +173,8 @@ for name in catalog.names():
     depth = 20 * np.log10(np.abs(s["iq_counts"]).max() / np.abs(s["iq_counts"]).min())
     print(f"{name:6s} {sk['fr']/1e6:12.6f} {sk['Qr']:9.0f} {sk['Qi']:9.0f} {depth:9.2f} {nl['a']:7.3f}")
 
-failed = [f for f in report["fits"] if f["failed_because"] is not None]
+failed = [fit for entry in sections.values() for fit in entry["fits"].values()
+          if fit["failed_because"] is not None]
 assert not failed, failed
 assert all(sections[n]["fits"]["nonlinear"]["params"]["a"] < BIFURCATION_A for n in catalog.names())
 ```
@@ -188,6 +188,7 @@ that the schedule does its job on this array — at least one resonator bifurcat
 inside it — and that bias finding gives every resonator an operating point.
 
 ```python
+from rfmux.tuning import BiasReport
 SCHEDULE = AmplitudeSchedule.multiplicative(0.5, 8.0, 5)
 print(SCHEDULE)
 
@@ -199,7 +200,8 @@ schedule_sweeps = await crs.multisweep(
 timings["schedule"] = time.perf_counter() - t
 module_schedule = schedule_sweeps[crs.module[MODULE].index()]
 
-bias = find_bias_points(module_schedule, save=False)
+find_bias_points(module_schedule, save=False)
+bias = BiasReport.from_dict(module_schedule["bias_report"])
 print(f"\nschedule {timings['schedule']:.1f} s")
 print(f"{'name':6s} {'step':>4s} {'amplitude':>10s} {'bias MHz':>12s} {'bifurcated at':>14s}  flagged")
 for f in bias.findings:
@@ -248,11 +250,12 @@ frequency wander between the two passes is the first suspect for the
 hysteresis test, and its readout noise for the derivative one.
 
 ```python
-by_method = {
-    method: {f.name: f.iteration
-             for f in find_bias_points(module_schedule, amplitude_method=method, save=False).findings}
-    for method in ("derivative", "hysteresis", "both")
-}
+by_method = {}
+for method in ("derivative", "hysteresis", "both"):
+    find_bias_points(module_schedule, amplitude_method=method, save=False)
+    findings = BiasReport.from_dict(module_schedule["bias_report"]).findings
+    by_method[method] = {f.name: f.iteration for f in findings}
+
 fit_choice = {f.name: max(i for i in range(top + 1) if a_at(f.name, i) < BIFURCATION_A)
               for f in bias.findings}
 print(f"{'name':6s} {'derivative':>11s} {'hysteresis':>11s} {'both':>6s} {'fit':>5s}")

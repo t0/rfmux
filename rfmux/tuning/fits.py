@@ -1,8 +1,8 @@
 """Fit skewed, nonlinear, and circle models to measured resonator sections.
 
 :func:`fit_sweeps` takes one module's multisweep result, writes results under
-each section's ``fits[model]``, and returns a report dictionary. A section is
-one channel's pass over frequencies at one amplitude. Use the model readers
+each section's ``fits[model]`` in place. A section is one channel's pass over
+frequencies at one amplitude. Use the model readers
 below to reconstruct curves from the stored parameters.
 
 The nonlinear model and fitter are adapted from citkid
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
@@ -22,7 +22,6 @@ import numpy as np
 from scipy.optimize import OptimizeWarning, curve_fit
 
 from . import store
-from .store import plain
 from .sweep_results import (
     _iteration_matching_amplitude,
     _refuse_container,
@@ -34,7 +33,7 @@ __all__ = [
     "BIFURCATION_A",
     "FitFailed",
     "fit_sweeps",
-    "fit_sweeps_at_bias_amplitude",
+    "select_sweeps_at_amplitude",
     "fit_section",
     "FIT_PARAMS",
     "collect_fit_params",
@@ -97,6 +96,7 @@ def fit_sweeps(
     ms_module_output: Mapping,
     *,
     models: Sequence[str] = MODELS,
+    sections: Iterable[Mapping] | None = None,
     names=None,
     iterations=None,
     directions=None,
@@ -110,12 +110,13 @@ def fit_sweeps(
     progress_callback=None,
     save=None,
     label=None,
-) -> dict:
+) -> None:
     """Fit selected sections in one module and write results into each section.
 
     Results go under ``entry["fits"][model]`` with ``failed_because`` (None
     on success). Skewed and nonlinear fits store parameters and errors; circle
-    fits store centre and radius. Nonlinear fits also store gain and residual.
+    fits store centre and radius. Skewed fits record ``normalized``; nonlinear
+    fits also store gain and residual.
     A converged fit with excessive residual keeps its parameters
     and records the failure reason. Rerunning a model replaces only its fits.
 
@@ -123,10 +124,12 @@ def fit_sweeps(
         ms_module_output: one module's multisweep output,
             ``multisweep_output[crs.module[m].index()]``.
         models: model names from :data:`MODELS`; all three by default.
+        sections: sweep entries from this module, or None for all. Pass the
+            entries themselves, not copies. Duplicates are fitted once, in
+            measurement order. Other filters narrow this selection further.
+            Use :func:`select_sweeps_at_amplitude` to select by amplitude.
         names: one resonator name, a sequence or set, or None for all.
         iterations: one amplitude-step index, a sequence or set, or None for all.
-            Use :func:`fit_sweeps_at_bias_amplitude` when each resonator needs
-            a different step.
         directions: one direction, a sequence or set, or None for all.
         approx_Qr: initial Qr estimate for the skewed fit.
         normalize: divide by the last trace point before the skewed fit.
@@ -143,12 +146,6 @@ def fit_sweeps(
             None uses ``store.autosave_enabled()``.
         label: filename label for a first save; existing filenames are kept.
 
-    Returns:
-        dict: ``schema_version`` (1), ``fits`` and ``settings``. Each fit row
-        contains ``name``, ``model``, ``iteration``, ``direction`` and
-        ``failed_because`` (None on success). Parameters stay in the sections.
-        The report uses builtin values and can be saved directly.
-
     Raises:
         TypeError: input is a whole container or a network-analysis result.
         KeyError: the module result is missing required fields.
@@ -156,13 +153,13 @@ def fit_sweeps(
     """
     sections = _select_sections(
         ms_module_output,
+        entries=sections,
         names=names,
         iterations=iterations,
         directions=directions,
     )
-    report = _fit_sections(
+    _fit_sections(
         sections,
-        module=ms_module_output.get("module"),
         models=models,
         approx_Qr=approx_Qr,
         normalize=normalize,
@@ -174,38 +171,26 @@ def fit_sweeps(
         progress_callback=progress_callback,
     )
     store.maybe_save(ms_module_output, "multisweep", save=save, label=label)
-    return report
 
 
-def fit_sweeps_at_bias_amplitude(
+def select_sweeps_at_amplitude(
     ms_module_output: Mapping,
     *,
     amplitude: float | None = None,
     names=None,
     directions=None,
-    save=None,
-    label=None,
-    **settings,
-) -> dict:
-    """Fit each resonator at the measured amplitude nearest its bias amplitude.
+) -> list[dict]:
+    """Select each resonator's sweeps at its nearest measured amplitude.
 
-    Matching is done per resonator using
-    :func:`~rfmux.tuning.sweep_results.find_iteration_matching_amplitude`.
-    There is no maximum matching distance; inspect the chosen amplitudes if
-    closeness matters.
+    Return the original sweep entries, in measurement order, for passing to
+    ``fit_sweeps(..., sections=...)``. This does not fit, copy, or save them.
+    Names and directions accept the same filters as :func:`fit_sweeps`.
 
-    Args:
-        ms_module_output: one module's multisweep output.
-        amplitude: target amplitude in DAC units, or None for each member's
-            bias amplitude in the recorded catalog.
-        names: resonator names to fit, or None for all.
-        directions: sweep directions to fit, or None for all.
-        save: save the fitted multisweep, as in :func:`fit_sweeps`.
-        label: filename label for a first save.
-        **settings: model and fitter settings, as in :func:`fit_sweeps`.
-
-    Returns:
-        dict: outcomes and settings, as returned by :func:`fit_sweeps`.
+    ``amplitude`` is in DAC units; None uses each resonator's bias amplitude
+    from the acquisition catalog in ``call_params``. Matching uses
+    :func:`~rfmux.tuning.sweep_results.find_iteration_matching_amplitude`,
+    with no maximum distance and the first acquired step winning ties.
+    Inspect the selected entries' ``sweep_amplitude`` if closeness matters.
     """
     sections = _select_sections(
         ms_module_output, names=names, directions=directions
@@ -220,14 +205,10 @@ def fit_sweeps_at_bias_amplitude(
     ]
     if not sections:
         raise ValueError(
-            f"Nothing to fit: no section of {sorted(wanted)[:4]} at its bias "
-            f"amplitude survived directions={directions!r}."
+            f"No section of {sorted(wanted)[:4]} at its matched amplitude "
+            f"survived directions={directions!r}."
         )
-    report = _fit_sections(
-        sections, module=ms_module_output.get("module"), **settings
-    )
-    store.maybe_save(ms_module_output, "multisweep", save=save, label=label)
-    return report
+    return [section["entry"] for section in sections]
 
 
 def fit_section(
@@ -290,6 +271,8 @@ def fit_section(
             )
         except Exception as exc:
             fits[model] = _failed_fit(model, exc)
+        if model == "skewed":
+            fits[model]["normalized"] = bool(normalize)
     return fits
 
 
@@ -492,12 +475,22 @@ def _filter_names(names, available: set[str]) -> set[str]:
 
 def _select_sections(
     ms_module_output: Mapping, *, names=None, iterations=None, directions=None,
-    allow_empty: bool = False,
+    allow_empty: bool = False, entries: Iterable[Mapping] | None = None,
 ) -> list[dict]:
     """Select sections in stored order, optionally allowing no matches."""
     sections = list(_iter_sections(ms_module_output))
     if not sections and not allow_empty:
         raise ValueError("There are no sections in this result to fit.")
+
+    keep_entries = None if entries is None else {id(entry) for entry in entries}
+    if keep_entries is not None:
+        available = {id(section["entry"]) for section in sections}
+        if keep_entries - available:
+            raise ValueError(
+                "sections must be original sweep entries from this module."
+            )
+        if not keep_entries:
+            raise ValueError("Nothing to fit: sections is empty.")
 
     keep_names = _filter_names(names, {s["name"] for s in sections})
     keep_iterations = _as_filter(iterations, "iterations")
@@ -507,6 +500,7 @@ def _select_sections(
         s
         for s in sections
         if s["name"] in keep_names
+        and (keep_entries is None or id(s["entry"]) in keep_entries)
         and (keep_iterations is None or s["iteration"] in keep_iterations)
         and (keep_directions is None or s["direction"] in keep_directions)
     ]
@@ -545,7 +539,6 @@ def _resolve_models(models: Sequence[str]) -> tuple[str, ...]:
 def _fit_sections(
     sections: list[dict],
     *,
-    module: int | None = None,
     models: Sequence[str] = MODELS,
     approx_Qr: float = 1e4,
     normalize: bool = True,
@@ -555,8 +548,8 @@ def _fit_sections(
     max_residual: float = 0.1,
     max_workers: int | None = None,
     progress_callback=None,
-) -> dict:
-    """Fit sections and collect outcomes in stored order."""
+) -> None:
+    """Fit sections in place and report progress in stored order."""
     models = _resolve_models(models)
     fit_options = {
         "models": models,
@@ -577,42 +570,25 @@ def _fit_sections(
             fits = entry.setdefault("fits", {}) if isinstance(entry, dict) else {}
             for model in models:
                 fits[model] = _failed_fit(model, exc)
+                if model == "skewed":
+                    fits[model]["normalized"] = bool(normalize)
             return fits
 
     if max_workers is None:
         max_workers = min(4, os.cpu_count() or 1)
 
-    fits: list[dict] = []
     total = len(sections)
     with _suppress_optimizer_warnings(), ThreadPoolExecutor(
         max_workers=max(1, max_workers)
     ) as executor:
-        # Preserve section order in the report and progress callbacks.
+        # Preserve section order in progress callbacks.
         submitted = [executor.submit(fit_one, s) for s in sections]
 
-        for completed, (section, future) in enumerate(
-            zip(sections, submitted), start=1
-        ):
-            result = future.result()
+        for completed, future in enumerate(submitted, start=1):
+            future.result()
 
-            fits.extend(
-                dict(
-                    name=section["name"],
-                    model=model,
-                    iteration=section["iteration"],
-                    direction=section["direction"],
-                    failed_because=result[model]["failed_because"],
-                )
-                for model in models
-            )
             if progress_callback is not None:
                 progress_callback(completed, total)
-
-    return {
-        "schema_version": 1,
-        "fits": fits,
-        "settings": plain({**fit_options, "module": module}),
-    }
 
 
 def _failed_fit(model: str, exc: Exception) -> dict:

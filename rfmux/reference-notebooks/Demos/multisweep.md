@@ -786,8 +786,17 @@ on the measured data; a failed fit shows its reason in the panel.
 Magnitude panels use drive-referenced transmission in dB, matching the
 multisweep plotter. Pass `normalize=False` for received power in dBm when the
 DAC scale is unavailable. Circle fits use raw IQ counts. If the skewed fit was
-made with `fit_sweeps(normalize=False)`, pass `skewed_normalized=False` to the
-plotter too: that fitter setting is not stored in the sweep's fit dictionary.
+made with `fit_sweeps(normalize=False)`, the plotter reads its `normalized`
+metadata. For older fits without metadata, pass `skewed_normalized=False`
+explicitly.
+
+For each resonator's nearest recorded bias amplitude, use
+`sections = select_sweeps_at_amplitude(ms_module_output)` and then
+`fit_sweeps(ms_module_output, sections=sections)`. Import the selector from
+`rfmux.tuning`. It returns the original entries without fitting them and uses
+the acquisition catalog's bias amplitudes; pass `amplitude=` to select a
+common target instead. Other fit filters further narrow those entries.
+
 The fit plotter uses the saved filename as the figure title (`title=` overrides
 it), or "Unsaved multisweep" if there is no saved path.
 

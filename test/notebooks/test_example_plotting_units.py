@@ -825,7 +825,7 @@ def fitted_measurement(model: str = "skewed", skewed_normalized: bool = True,
             iq = s21_skewed(frequencies, **params).astype(complex)
             if skewed_normalized:
                 params["A"] /= abs(iq[-1])
-            fit = dict(params=params, failed_because=None)
+            fit = dict(params=params, failed_because=None, normalized=skewed_normalized)
         else:
             params = dict(fr=600e6, Qr=10000., amp=.5, phi=.1, a=0., i0=1., q0=.3)
             iq = gain * nonlinear_iq(frequencies, **params)
@@ -841,7 +841,7 @@ def fitted_measurement(model: str = "skewed", skewed_normalized: bool = True,
 def test_fit_curves_and_measurements_share_power_units(plotters, model, skewed_normalized, normalize, scale):
     block = fitted_measurement(model, skewed_normalized, scale)
     plotters.fits.plot_fit_panels(block, model=model, oversample=1,
-                                 normalize=normalize, skewed_normalized=skewed_normalized)
+                                 normalize=normalize)
     panel = plt.gcf().axes[0]
     for step in block["results"]:
         sweep = block["results"][step]["upward"]["R1"]
@@ -915,7 +915,7 @@ def test_fit_histograms_show_frequency_and_medians(plotters):
             params=dict(fr=frequency, Qr=qr, Qc=2 * qr, Qi=3 * qr),
             failed_because=None,
         )}
-    plotters.fits.plot_fit_histograms(block, iterations=0)
+    summaries = plotters.fits.plot_fit_histograms(block, iterations=0)
     fig = plt.gcf()
     assert fig._suptitle.get_text() == "fitted_sweep.pkl"
     panels = [ax for ax in fig.axes if ax.get_title()]
@@ -931,6 +931,11 @@ def test_fit_histograms_show_frequency_and_medians(plotters):
         assert f"median: {median:.1e}\nstd:" in panel.get_legend().get_texts()[0].get_text()
         assert "std:" in panel.get_legend().get_texts()[0].get_text()
         assert panel.get_legend().get_texts()[0].get_text().endswith("\nN=3")
+    assert summaries["Qr"] == {
+        "median": 20000., "spread": np.std([10000., 20000., 30000.]),
+        "spread_kind": "stddev",
+        "n": 3, "total": 3,
+    }
 
 
 def test_fit_histogram_percentiles_exclude_rejected_and_unplaceable(plotters):
@@ -945,13 +950,21 @@ def test_fit_histogram_percentiles_exclude_rejected_and_unplaceable(plotters):
             params=dict(fr=600e6 + qr, Qr=qr, Qc=30000., Qi=50000.),
             failed_because=reason,
         )}
-    plotters.fits.plot_fit_histograms(
+    summaries = plotters.fits.plot_fit_histograms(
         block, iterations=0, spread="percentile", percentiles=(25, 75),
     )
     qr_panel = next(ax for ax in plt.gcf().axes if ax.get_title() == "Qr")
     assert sum(qr_panel.patches[0].get_data().values) == 2
     assert "median: 1.5e+04\nP25–P75: 1.2e+04–1.8e+04" in qr_panel.get_legend().get_texts()[0].get_text()
     assert "N=2 (of total 3)" in qr_panel.get_legend().get_texts()[0].get_text()
+    assert summaries["Qr"] == {
+        "median": 15000., "spread": (12500., 17500.),
+        "spread_kind": "percentile", "n": 2, "total": 3,
+    }
+    plural = plotters.fits.plot_fit_histograms(
+        block, iterations=0, spread="percentiles",
+    )
+    assert plural["Qr"]["spread_kind"] == "percentile"
 
 
 def test_fit_histogram_limits_clip_bins_and_qr_colour_scale(plotters):
@@ -964,8 +977,8 @@ def test_fit_histogram_limits_clip_bins_and_qr_colour_scale(plotters):
             params=dict(fr=600e6 + qr, Qr=qr, Qc=2 * qr, Qi=3 * qr),
             failed_because=None,
         )}
-    plotters.fits.plot_fit_histograms(block, iterations=0,
-                                     x_limits=(1500., 5000.))
+    summaries = plotters.fits.plot_fit_histograms(block, iterations=0,
+                                                  x_limits=(1500., 5000.))
     panels = [ax for ax in plt.gcf().axes if ax.get_title()]
     scatter = panels[0].collections[-1]
     assert (scatter.norm.vmin, scatter.norm.vmax) == (1500., 5000.)
@@ -975,6 +988,14 @@ def test_fit_histogram_limits_clip_bins_and_qr_colour_scale(plotters):
     assert sum(qr_panel.patches[0].get_data().values) == 2
     assert qr_panel.lines[0].get_xdata()[0] == 2500.
     assert "N=2 (of total 4)" in qr_panel.get_legend().get_texts()[0].get_text()
+    assert summaries["Qr"] == {
+        "median": 2500., "spread": 500., "spread_kind": "stddev",
+        "n": 2, "total": 4,
+    }
+    empty = plotters.fits.plot_fit_histograms(block, iterations=0,
+                                               x_limits=(1e7, 1e8))
+    assert empty["Qr"] == {"median": None, "spread": None,
+                           "spread_kind": "stddev", "n": 0, "total": 4}
 
 
 def test_fit_histogram_selects_iterations_and_directions(plotters):
@@ -998,6 +1019,39 @@ def test_fit_histogram_selects_iterations_and_directions(plotters):
                                      directions=["upward", "downward"])
     qr_panel = next(ax for ax in plt.gcf().axes if ax.get_title() == "Qr")
     assert sum(qr_panel.patches[0].get_data().values) == 2
+
+
+def test_nonlinear_fit_histograms_include_a_and_available_quality_factors(plotters):
+    from rfmux.tuning.fits import BIFURCATION_A
+
+    block = measurement()
+    rows = block["results"][0]["upward"]
+    for name, qr, a, amp in (("R1", 10000., 0.1, 0.5),
+                             ("R2", 20000., 0.4, 0.8),
+                             ("R3", 30000., 0.9, 1.1)):
+        params = dict(fr=600e6 + qr, Qr=qr, a=a, amp=amp)
+        if amp < 1:
+            params["Qc"] = qr / amp
+            params["Qi"] = qr / (1 - amp)
+        rows[name] = dict(rows["R1"])
+        rows[name]["fits"] = {"nonlinear": dict(
+            params=params, failed_because=None,
+        )}
+
+    summaries = plotters.fits.plot_fit_histograms(
+        block, model="nonlinear", iterations=0,
+    )
+    panels = [ax for ax in plt.gcf().axes if ax.get_title()]
+    assert [ax.get_title() for ax in panels] == [
+        "Resonant frequency", "Qr", "Qc", "Qi", "a",
+    ]
+    assert summaries["Qr"]["n"] == 3
+    assert summaries["Qc"]["n"] == summaries["Qi"]["n"] == 2
+    assert summaries["a"]["median"] == 0.4
+    assert summaries["a"]["n"] == 3
+    assert panels[-1].get_xlim() == (0., 1.)
+    assert panels[-1].get_xscale() == "linear"
+    assert panels[-1].lines[0].get_xdata()[0] == BIFURCATION_A
 
 
 @pytest.mark.parametrize("function", ["plot_magnitude_panels", "plot_iq_panels"])

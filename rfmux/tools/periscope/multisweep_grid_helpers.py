@@ -440,35 +440,22 @@ def _model_on_a_finer_grid(reader, sweep):
     return offset_khz(finer), reader(finer)
 
 
-#: How to read each model off a sweep, and what to divide its magnitude by so
-#: it lands on the same axis as the normalized measurement. The skewed fit
-#: already works in those units; the nonlinear model is in counts, on top of
-#: ``iq_counts``.
 FIT_READERS = {
-    'skewed': (skewed_model_magnitude, lambda counts: 1.0),
-    'nonlinear': (nonlinear_model_iq, lambda counts: 1.0 / np.abs(counts[-1])),
+    'skewed': skewed_model_magnitude,
+    'nonlinear': nonlinear_model_iq,
 }
 
 
 def model_in_counts(sweep, fit_model):
-    """``(offsets_khz, model)`` for one fitted sweep, in that sweep's own counts.
+    """Return model offsets in kHz and values in the sweep's own counts.
 
-    Each reader works in its own units -- the skewed fit normalized to the
-    trace's last point, the nonlinear model already in counts -- and
-    :func:`_plot_fit` puts the *measurement* into the fit's units to draw them
-    together. A plot drawn in the panel's units needs the opposite, so the same
-    pair of numbers is applied the other way round. The nonlinear model stays
-    complex, which is what puts it on an IQ plane; the skewed model is a
-    magnitude and has no loop to draw.
-
-    Raises:
-        ValueError: if this sweep has no fit of *fit_model*, or one that did
-            not converge -- the readers' own message says which.
+    Skewed fits without normalization metadata use the default normalized
+    convention. Nonlinear models already return counts.
     """
-    reader, scale_of = FIT_READERS[fit_model]
-    counts = np.asarray(sweep['iq_counts'])
-    offsets, model = _model_on_a_finer_grid(reader, sweep)
-    return offsets, model * scale_of(counts) * np.abs(counts[-1])
+    offsets, model = _model_on_a_finer_grid(FIT_READERS[fit_model], sweep)
+    if fit_model == 'skewed' and sweep['fits']['skewed'].get('normalized', True):
+        model = model * np.abs(sweep['iq_counts'][-1])
+    return offsets, model
 
 
 #: How wide the model is drawn. Thinner than the measurement it lies on, so
@@ -520,9 +507,7 @@ def _plot_fit(plot_item: pg.PlotItem, traces: list[tuple], pen_color: str,
               fit_model: str) -> None:
     """One resonator's measured magnitude with one model fitted to it.
 
-    Normalized to each trace's last point, because that is the skewed fit's own
-    convention: the model comes back in those units, so the measurement is put
-    into them rather than the model taken out of them.
+    Both measurement and model are normalized to the trace's last point.
 
     Measured data is blue, the model is a thinner foreground line, and the
     resonance marker is orange. Line style still distinguishes direction.
@@ -534,7 +519,6 @@ def _plot_fit(plot_item: pg.PlotItem, traces: list[tuple], pen_color: str,
     The top axis gives exact values for one fit or medians for several. Its
     tooltip lists every drawn fit's values.
     """
-    reader, scale_of = FIT_READERS[fit_model]
     fit_rows = []
     for _step, direction, amplitude, sweep in traces:
         counts = np.asarray(sweep['iq_counts'])
@@ -546,11 +530,11 @@ def _plot_fit(plot_item: pg.PlotItem, traces: list[tuple], pen_color: str,
             pen=pg.mkPen(color=FIT_MEASURED_COLOR, width=LINE_WIDTH, style=style))
 
         try:
-            offsets, model = _model_on_a_finer_grid(reader, sweep)
+            offsets, model = model_in_counts(sweep, fit_model)
         except (ValueError, KeyError):
             continue    # no fit of this model, or one that did not converge
         plot_item.plot(
-            offsets, np.abs(model) * scale_of(counts),
+            offsets, np.abs(model) / np.abs(counts[-1]),
             pen=pg.mkPen(color=pen_color, width=MODEL_LINE_WIDTH, style=style))
         _fr_line(plot_item, sweep, fit_model)
         params = ((sweep.get('fits') or {}).get(fit_model) or {}).get('params') or {}

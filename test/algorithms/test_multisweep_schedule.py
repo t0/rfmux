@@ -10,6 +10,7 @@ down unchanged, and the shape of the packed result. The measurement itself is
 The narrow call — one amplitude, one direction — goes through this same loop, so
 it is tested here too rather than being a separate path to trust.
 """
+from rfmux.tuning import BiasReport
 
 import numpy as np
 import pytest
@@ -395,7 +396,8 @@ async def test_a_frequency_list_sweep_can_be_biased(monkeypatch):
         amp=AmplitudeSchedule.ramp(1e-4, 1e-2, 3),
     )
 
-    report = find_bias_points(result, amplitude_method="derivative", save=False)
+    find_bias_points(result, amplitude_method="derivative", save=False)
+    report = BiasReport.from_dict(result["bias_report"])
 
     assert [f.name for f in report.findings] == ["S0001"]
     assert report.catalog["S0001"].bias.dI_df is not None
@@ -994,7 +996,9 @@ async def test_offset_center_refinement_keeps_history_through_saved_sweeps(monke
     from test.tuning.test_bias import a_schedule, a_sweep, FR
     from rfmux.tuning import find_bias_points, store
 
-    catalog = find_bias_points(a_schedule(), save=False).catalog
+    measurement = a_schedule()
+    find_bias_points(measurement, save=False)
+    catalog = BiasReport.from_dict(measurement["bias_report"]).catalog
     before = catalog.to_dict()
     centers = {r.name: r.bias.frequency_hz + 123.45 for r in catalog}
 
@@ -1013,7 +1017,8 @@ async def test_offset_center_refinement_keeps_history_through_saved_sweeps(monke
                                   sweep_direction=("upward", "downward"), save=False)
     loaded = store.load(store.save(container, "multisweep", directory=tmp_path))
     block = next(iter(loaded.values()))
-    report = find_bias_points(block, save=False)
+    find_bias_points(block, save=False)
+    report = BiasReport.from_dict(block["bias_report"])
 
     np.testing.assert_equal(block["call_params"]["catalog"], before)
     assert report.flagged == []

@@ -9,7 +9,9 @@ Fits are read from each sweep entry's ``fits`` dict::
     ms_module_output = multisweep_output[crs.module[1].index()]
     fit_sweeps(ms_module_output)
     fitplots.plot_fit_panels(ms_module_output, model="skewed")
-    fitplots.plot_fit_histograms(ms_module_output, iterations=0, directions="upward")
+    q_summary = fitplots.plot_fit_histograms(
+        ms_module_output, model="skewed", iterations=0, directions="upward")
+    q_summary["Qr"]["median"]
 
 Skewed and nonlinear models use magnitude versus frequency; circle fits use
 IQ counts. Failed fits show their measured data and failure reason. Each call
@@ -17,9 +19,10 @@ plots one sweep direction. Style is applied per figure; ``batchlen=None``
 puts all resonators in one figure. Titles use the saved filename.
 Magnitude panels default to drive-referenced dB; normalize=False shows received
 dBm. Circle fits stay in raw IQ counts. For skewed fits made with
-fit_sweeps(normalize=False), pass skewed_normalized=False to the plotter.
-The histogram figure shows accepted skewed fits: resonant frequency coloured
-by Qr, then log-scale Qr, Qc and Qi distributions.
+fit_sweeps(normalize=False), the stored normalization metadata selects the scale.
+The histogram figure shows accepted skewed or nonlinear fits: resonant
+frequency coloured by Qr, then log-scale Qr, Qc and Qi distributions.
+Nonlinear fits add a linear histogram of a.
 """
 
 import textwrap
@@ -39,6 +42,7 @@ from rfmux.tuning import (
     nonlinear_model_iq,
     skewed_model_magnitude,
 )
+from rfmux.tuning.fits import BIFURCATION_A
 
 __all__ = [
     "AMPLITUDE_CMAP",
@@ -198,35 +202,45 @@ def _filename(ms_module_output: dict, title: str | None) -> str:
 
 
 def plot_fit_histograms(
-    ms_module_output: dict, *, iterations=None, directions=None,
+    ms_module_output: dict, *, model: str = "skewed", iterations=None, directions=None,
     spread: str = "stddev", percentiles: tuple[float, float] = (16, 84),
     x_limits: tuple[float, float] = (1e3, 1e6), title: str | None = None,
-) -> None:
-    """Plot fitted frequencies and Q distributions for one module.
+) -> dict[str, dict]:
+    """Plot fitted frequencies and parameter distributions for one module.
 
     iterations and directions accept one value, several, or None for all.
     Use spread="percentile" and percentiles=(low, high) for a percentile
     interval instead of standard deviation. x_limits sets the shared Q range
-    for histograms and the Qr colour scale. Only accepted skewed fits are plotted.
+    for Q histograms and the Qr colour scale. Nonlinear fits also plot a on
+    a linear 0–1 axis. Only accepted fits are plotted.
+    Return full-precision median and spread for each Q, with spread_kind
+    ("stddev" or "percentile"), n, and total accepted fits before x_limits.
+    A percentile spread uses the requested percentile ranks. Median and
+    spread are None if n=0.
     """
     rows = collect_fit_params(
-        ms_module_output, "skewed", iterations=iterations, directions=directions,
+        ms_module_output, model, iterations=iterations, directions=directions,
     )
     rows = [row for row in rows if row["failed_because"] is None]
     if not rows:
-        raise ValueError("No accepted skewed fits to plot.")
+        raise ValueError(f"No accepted {model} fits to plot.")
     if spread not in ("stddev", "percentile", "percentiles"):
         raise ValueError("spread must be 'stddev' or 'percentile'.")
+    spread_kind = "stddev" if spread == "stddev" else "percentile"
 
-    q_values = {}
-    for param in ("Qr", "Qc", "Qi"):
+    params = ("Qr", "Qc", "Qi") + (("a",) if model == "nonlinear" else ())
+    values_by_param = {}
+    for param in params:
+        limits = (0., 1.) if param == "a" else x_limits
         values = np.asarray([row["params"].get(param, np.nan) for row in rows])
-        q_values[param] = values[np.isfinite(values) &
-                                 (values >= x_limits[0]) & (values <= x_limits[1])]
-    edges = np.geomspace(*x_limits, 31)
+        values_by_param[param] = values[np.isfinite(values) &
+                                         (values >= limits[0]) & (values <= limits[1])]
+    summaries = {}
 
     with plt.rc_context(PLOT_STYLE):
-        fig, axes = plt.subplots(1, 4, figsize=(20, 4.5), constrained_layout=True)
+        fig, axes = plt.subplots(1, len(params) + 1,
+                                 figsize=(5 * (len(params) + 1), 4.5),
+                                 constrained_layout=True)
         ordered = sorted(rows, key=lambda row: row["params"]["fr"])
         frequencies = np.asarray([row["params"]["fr"] / 1e6 for row in ordered])
         qr = np.asarray([row["params"].get("Qr", np.nan) for row in ordered])
@@ -240,31 +254,43 @@ def plot_fit_histograms(
             fig.colorbar(points, ax=axes[0], label="Qr")
         axes[0].set(title="Resonant frequency", xlabel="Frequency rank", ylabel="fr [MHz]")
 
-        for index, param in enumerate(("Qr", "Qc", "Qi"), start=1):
+        for index, param in enumerate(params, start=1):
             ax = axes[index]
-            values = q_values[param]
+            values = values_by_param[param]
+            limits = (0., 1.) if param == "a" else x_limits
+            summary = {"median": None, "spread": None, "spread_kind": spread_kind,
+                       "n": len(values), "total": len(rows)}
+            summaries[param] = summary
             count = f"N={len(values)}"
             if len(values) < len(rows):
                 count += f" (of total {len(rows)})"
-            ax.set(title=param, xlabel=param, ylabel="Fits", xscale="log",
-                   xlim=x_limits)
+            ax.set(title=param, xlabel=param, ylabel="Fits",
+                   xscale="linear" if param == "a" else "log", xlim=limits)
+            if param == "a":
+                ax.axvline(BIFURCATION_A, color="C3", linestyle=":")
             if not values.size:
                 ax.plot([], [], color="none", label=count)
                 ax.legend(fontsize=10)
                 continue
+            edges = (np.linspace(*limits, 31) if param == "a"
+                     else np.geomspace(*limits, 31))
             counts, _ = np.histogram(values, bins=edges)
             ax.stairs(counts, edges, color="C0", linewidth=2)
-            median = np.median(values)
+            median = float(np.median(values))
+            summary["median"] = median
             if spread != "stddev":
                 lower, upper = np.percentile(values, percentiles)
+                summary["spread"] = (float(lower), float(upper))
                 label = (f"median: {median:.1e}\nP{percentiles[0]:g}–P{percentiles[1]:g}: "
                          f"{lower:.1e}–{upper:.1e}")
             else:
-                label = f"median: {median:.1e}\nstd: {np.std(values):.0e}"
+                summary["spread"] = float(np.std(values))
+                label = f"median: {median:.1e}\nstd: {summary['spread']:.0e}"
             ax.axvline(median, color="C3", linestyle="--", label=f"{label}\n{count}")
             ax.legend(fontsize=10)
         fig.suptitle(_filename(ms_module_output, title))
         plt.show()
+    return summaries
 
 
 def plot_fit_panels(
@@ -279,8 +305,8 @@ def plot_fit_panels(
     Select names and iterations with a scalar or list. batchlen=None draws
     one figure. Magnitude uses drive-referenced dB, or received dBm with
     normalize=False. Circle fits always use counts, ignoring normalize.
-    skewed_normalized must match fit_sweeps' normalize setting (default True);
-    the stored skewed fit does not record that setting.
+    skewed_normalized supplies the convention for fits without metadata;
+    stored normalization metadata takes precedence.
     """
     if model not in ("skewed", "nonlinear", "circle"):
         raise ValueError("model must be 'skewed', 'nonlinear' or 'circle'")
@@ -298,7 +324,7 @@ def plot_fit_panels(
             amplitudes.append(sweep["sweep_amplitude"])
     colors = amplitude_mappable(amplitudes)
     if panel_size is None:
-        panel_size = (6., 6.) if model == "circle" else (7., 5.)
+        panel_size = (6., 6.) if model == "circle" else (6., 5.)
     names = list(records)
     batch_size = batchlen or len(names)
     columns = min(ncols or panels_per_row(min(batch_size, len(names))), batch_size, len(names))
@@ -348,7 +374,7 @@ def plot_fit_panels(
                             if model == "skewed":
                                 frequencies, curve = model_on_a_finer_grid(skewed_model_magnitude, sweep, oversample)
                                 # Restore counts before converting to received power.
-                                if skewed_normalized:
+                                if fit.get("normalized", skewed_normalized):
                                     curve = curve * np.abs(iq[-1])
                             else:
                                 frequencies, curve = model_on_a_finer_grid(nonlinear_model_iq, sweep, oversample)

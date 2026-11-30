@@ -1,9 +1,8 @@
 """Choose bias amplitudes, frequencies, and calibrations from measured sweeps.
 
-:func:`find_bias_points` takes one module's multisweep result and returns a
-:class:`BiasReport` with a new catalog. It also stores the report in the input
-block's ``bias_report`` field. Check ``report.flagged`` before applying the
-catalog with ``crs.apply_bias``.
+:func:`find_bias_points` stores a new catalog and findings in the input
+block's ``bias_report`` field. Read it with :meth:`BiasReport.from_dict` and
+check ``report.flagged`` before applying the catalog with ``crs.apply_bias``.
 
 The amplitude search selects the measured step below bifurcation. Frequency
 selection and calibration use a sweep at that amplitude. Detector settings
@@ -339,11 +338,11 @@ def find_bias_points(
     max_distance_fraction: float | None = None,
     save=None,
     label=None,
-) -> BiasReport:
+) -> None:
     """Choose a bias point and calibration for each resonator in a multisweep.
 
-    Reads the catalog recorded in the sweep, leaving it unchanged. Returns a
-    new catalog and stores the report in ``ms_module_output["bias_report"]``,
+    Reads the catalog recorded in the sweep, leaving it unchanged. Stores a
+    new catalog and findings in ``ms_module_output["bias_report"]``,
     replacing any previous report. Each bias point carries the sweep it was
     chosen from with that sweep's fits (the sweep is fitted here, in place,
     if it has none), the power that sweep was measured at, and any concern.
@@ -377,11 +376,6 @@ def find_bias_points(
         save: save the sweeps with the report, updating their existing file
             or creating one. None uses ``store.autosave_enabled()``.
         label: filename label for a first save; existing filenames are kept.
-
-    Returns:
-        BiasReport: new catalog and findings in input bias-frequency order. Each
-        bias point carries derivatives in V/Hz at its grid-aligned frequency
-        and the sweep used to compute them. IQ rotation is left unset.
 
     Raises:
         TypeError: the input is a whole module container.
@@ -458,7 +452,6 @@ def find_bias_points(
     # Store a dictionary report in the measurement so it saves to the same file.
     ms_module_output["bias_report"] = report.to_dict()
     store.maybe_save(ms_module_output, "multisweep", save=save, label=label)
-    return report
 
 
 def _find_bias_for_one(

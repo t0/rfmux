@@ -13,7 +13,7 @@ from rfmux.tuning import (
     find_bias_points,
     find_sweeps_with_nearby_resonances,
     fit_sweeps,
-    fit_sweeps_at_bias_amplitude,
+    select_sweeps_at_amplitude,
 )
 from rfmux.tuning.multisweep_amplitudes import AmplitudeSchedule
 from rfmux.tuning.sweep_results import (
@@ -34,7 +34,7 @@ def test_multisweep_consumers_name_the_module_output_consistently():
     functions = (
         find_bias_points,
         fit_sweeps,
-        fit_sweeps_at_bias_amplitude,
+        select_sweeps_at_amplitude,
         collect_fit_params,
         collect_amplitude_iterations_for,
         get_amplitudes_at_iteration,

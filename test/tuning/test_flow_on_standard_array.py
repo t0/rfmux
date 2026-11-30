@@ -2,6 +2,7 @@
 
 The module shares one measured amplitude schedule across its tests.
 """
+from rfmux.tuning import BiasReport
 
 import warnings
 
@@ -41,7 +42,8 @@ def schedule_sweeps(standard_array_board):
 def bias_report(schedule_sweeps):
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
-        return find_bias_points(schedule_sweeps, save=False)
+        find_bias_points(schedule_sweeps, save=False)
+        return BiasReport.from_dict(schedule_sweeps["bias_report"])
 
 
 def test_the_measurement_records_the_boards_own_dac_scale(
@@ -76,8 +78,7 @@ def _fitted_a(schedule_sweeps, name, step):
 
 @pytest.fixture(scope="module")
 def nonlinear_fits(schedule_sweeps):
-    report = fit_sweeps(schedule_sweeps, models=("nonlinear",))
-    return report
+    fit_sweeps(schedule_sweeps, models=("nonlinear",))
 
 
 # --- what a sweep is -------------------------------------------------------
@@ -189,8 +190,10 @@ def test_apply_bias_puts_every_tone_where_the_catalog_says(bias_report, standard
 
 def test_the_nonlinearity_rises_with_drive(nonlinear_fits, schedule_sweeps, standard_array_board):
     _, _, catalog = standard_array_board
-    failures = [fit for fit in nonlinear_fits["fits"]
-                if fit["failed_because"] is not None]
+    failures = [entry["fits"]["nonlinear"]["failed_because"]
+                for directions in schedule_sweeps["results"].values()
+                for entries in directions.values() for entry in entries.values()
+                if entry["fits"]["nonlinear"]["failed_because"] is not None]
     assert not failures, failures
     for name in catalog.names():
         assert (_fitted_a(schedule_sweeps, name, GENTLE)

@@ -121,12 +121,14 @@ We now run the bias finder on this measurement. With only one amplitude availabl
 Also, note that because the bias finder is a separate analysis step to the multisweep measurement, you can run the bias finder on a given measurement multiple times, rather than needing to re-measure each time.
 
 ```python
-coarse_bias_report = find_bias_points(coarse_multisweep_module_outputs)
+from rfmux.tuning import BiasReport
+find_bias_points(coarse_multisweep_module_outputs)
+coarse_bias_report = BiasReport.from_dict(coarse_multisweep_module_outputs["bias_report"])
 
 msplots.plot_magnitude_panels(coarse_multisweep_module_outputs, ncols=4)
 ```
 
-The bias finder has identified a frequency in each of the resonators, and has added a bias report (identical to the one it returned) to the multiweep. The contents of this new catalog are now indicated in the plots. These look like reasonable choices for the bias frequencies, so we will extract this new catalog from the bias report and pass it to the next multisweep.
+The bias finder has identified a frequency in each of the resonators, and has added a bias report to the multisweep. The contents of this new catalog are now indicated in the plots. These look like reasonable choices for the bias frequencies, so we will extract this new catalog from the bias report and pass it to the next multisweep.
 
 
 ## 2. Iteratively multisweep over a broad range of amplitudes
@@ -151,8 +153,10 @@ bifurcation_multisweep = await crs.multisweep(
 ```
 
 ```python
+from rfmux.tuning import BiasReport
 bifurcation_multisweep_module_outputs = bifurcation_multisweep[module_id]
-bifurcation_bias_report = find_bias_points(bifurcation_multisweep_module_outputs)
+find_bias_points(bifurcation_multisweep_module_outputs)
+bifurcation_bias_report = BiasReport.from_dict(bifurcation_multisweep_module_outputs["bias_report"])
 
 msplots.plot_magnitude_panels(bifurcation_multisweep_module_outputs, ncols=2)
 ```
@@ -194,8 +198,10 @@ refined_multisweep = await crs.multisweep(
 ```
 
 ```python
+from rfmux.tuning import BiasReport
 refined_multisweep_module_outputs = refined_multisweep[module_id]
-refined_bias_report = find_bias_points(refined_multisweep_module_outputs)
+find_bias_points(refined_multisweep_module_outputs)
+refined_bias_report = BiasReport.from_dict(refined_multisweep_module_outputs["bias_report"])
 
 msplots.plot_magnitude_panels(refined_multisweep_module_outputs, ncols=2, xlim_khz=(-10, 10))
 ```
@@ -322,8 +328,10 @@ confirmation_multisweep = await crs.multisweep(
 ```
 
 ```python
+from rfmux.tuning import BiasReport
 confirmation_multisweep_module_outputs = confirmation_multisweep[module_id]
-confirmation_bias_report = find_bias_points(confirmation_multisweep_module_outputs)
+find_bias_points(confirmation_multisweep_module_outputs)
+confirmation_bias_report = BiasReport.from_dict(confirmation_multisweep_module_outputs["bias_report"])
 
 msplots.plot_magnitude_panels(confirmation_multisweep_module_outputs, ncols=4)
 msplots.plot_magnitude_panels(confirmation_multisweep_module_outputs, iterations="bias", ncols=2)
@@ -484,9 +492,11 @@ of 50, and with a stronger factor of 150. Larger factors make bifurcation detect
 sensitive.
 
 ```python
+from rfmux.tuning import BiasReport
 noise_gate_factor = 0  # disable the noise gate entirely
 
-report = find_bias_points(noisy_multisweep_module_outputs, noise_gate_factor=noise_gate_factor, save=False)
+find_bias_points(noisy_multisweep_module_outputs, noise_gate_factor=noise_gate_factor, save=False)
+report = BiasReport.from_dict(noisy_multisweep_module_outputs["bias_report"])
 biasplots.plot_bifurcation_checks(noisy_multisweep_module_outputs,
                                     title=f"Noise gate factor {noise_gate_factor:g}")
 msplots.plot_magnitude_panels(noisy_multisweep_module_outputs, ncols=4)
@@ -502,9 +512,11 @@ orange shape threshold and inspect the measured traces before trusting the bias.
 Turning the noise gate on to its default setting:
 
 ```python
+from rfmux.tuning import BiasReport
 noise_gate_factor = 50
 
-report = find_bias_points(noisy_multisweep_module_outputs, noise_gate_factor=noise_gate_factor, save=False)
+find_bias_points(noisy_multisweep_module_outputs, noise_gate_factor=noise_gate_factor, save=False)
+report = BiasReport.from_dict(noisy_multisweep_module_outputs["bias_report"])
 biasplots.plot_bifurcation_checks(noisy_multisweep_module_outputs,
                                     title=f"Noise gate factor {noise_gate_factor:g}")
 msplots.plot_magnitude_panels(noisy_multisweep_module_outputs, ncols=4)
@@ -520,9 +532,11 @@ both thresholds. Compare the selected amplitude with its measured sweep.
 For completeness, below we run this again, but using a very high noise gate factor:
 
 ```python
+from rfmux.tuning import BiasReport
 noise_gate_factor = 150
 
-report = find_bias_points(noisy_multisweep_module_outputs, noise_gate_factor=noise_gate_factor, save=False)
+find_bias_points(noisy_multisweep_module_outputs, noise_gate_factor=noise_gate_factor, save=False)
+report = BiasReport.from_dict(noisy_multisweep_module_outputs["bias_report"])
 biasplots.plot_bifurcation_checks(noisy_multisweep_module_outputs,
                                     title=f"Noise gate factor {noise_gate_factor:g}")
 msplots.plot_magnitude_panels(noisy_multisweep_module_outputs, ncols=4)

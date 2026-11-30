@@ -108,13 +108,41 @@ fit_sweeps(sweeps[crs.module[1].index()], models=("skewed", "nonlinear"))
 ```
 
 Each fit is written into its sweep, under `entry["fits"][model]`.
+`fit_sweeps` returns `None`: read parameters
+and `failed_because` from those entries. Subset fits populate only the selected
+sections and models. Each skewed fit records `normalized`, indicating whether
+its magnitude is relative to the last IQ point or in counts. The plotters read
+this metadata, assuming normalized fits when the field is absent.
+
+Select sweeps first to fit each resonator at its nearest recorded bias amplitude:
+
+```python
+from rfmux.tuning import select_sweeps_at_amplitude
+
+block = sweeps[crs.module[1].index()]
+sections = select_sweeps_at_amplitude(block)
+fit_sweeps(block, sections=sections, models=("skewed", "nonlinear"))
+```
+
+Pass `amplitude=` to the selector for a common target in DAC units. Without
+it, selection uses the acquisition catalog in `call_params`, not the new
+catalog in `bias_report`. Matching chooses the nearest measured amplitude,
+with the first acquired step winning ties and no maximum matching distance.
+`sections=` also accepts entries returned by `find_iteration_matching_amplitude`
+or collected directly from the measurement. Entries must belong to that
+module; `names`, `iterations`, and `directions` further narrow the selection.
 
 ### Choose and apply bias points
 
 ```python
-report = find_bias_points(sweeps[crs.module[1].index()])
+from rfmux.tuning import BiasReport
+find_bias_points(sweeps[crs.module[1].index()])
+report = BiasReport.from_dict(sweeps[crs.module[1].index()]["bias_report"])
 bias_path = await crs.apply_bias(report.catalog)
 ```
+
+`find_bias_points` returns `None`; its catalog, flags, diagnostics, and settings
+are stored under the measurement’s `bias_report` field.
 
 `find_bias_points` chooses each resonator's readout power from where it
 bifurcates, judged by the IQ derivative, by up/down hysteresis, or by either
@@ -238,8 +266,10 @@ bias = await bias_kids(crs=crs, multisweep_results=sweeps, module=1)
 After:
 
 ```python
+from rfmux.tuning import BiasReport
 from rfmux.tuning import find_bias_points
-report = find_bias_points(sweeps[crs.module[1].index()])
+find_bias_points(sweeps[crs.module[1].index()])
+report = BiasReport.from_dict(sweeps[crs.module[1].index()]["bias_report"])
 bias_path = await crs.apply_bias(report.catalog)
 ```
 

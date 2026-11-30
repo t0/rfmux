@@ -3,15 +3,16 @@
 Analysis functions take one module's result, selected from the container
 returned by ``crs.take_netanal`` or ``crs.multisweep``::
 
-    from rfmux.tuning import find_resonances_in_netanal, find_bias_points
+    from rfmux.tuning import BiasReport, find_resonances_in_netanal, find_bias_points
 
     netanal = await crs.take_netanal(module=2, amp=0.001, fmin=1e9, fmax=2e9)
     search = find_resonances_in_netanal(netanal[crs.module[2].index()])
     catalog = search.to_catalog(module=2, amplitude=0.001)
     multisweep_output = await crs.multisweep(catalog)
     ms_module_output = multisweep_output[crs.module[2].index()]
-    report = find_bias_points(
+    find_bias_points(
         ms_module_output, amplitude_method="derivative")
+    report = BiasReport.from_dict(ms_module_output["bias_report"])
 
 ``report.catalog`` contains the chosen bias points; ``report.flagged`` lists
 points needing review. Apply them with ``await crs.apply_bias(report.catalog)``.
@@ -57,7 +58,7 @@ from .fits import (
     collect_fit_params,
     fit_section,
     fit_sweeps,
-    fit_sweeps_at_bias_amplitude,
+    select_sweeps_at_amplitude,
     gain_corrected_iq,
     nonlinear_model_iq,
     skewed_model_magnitude,
@@ -119,7 +120,7 @@ __all__ = [
     "collect_fit_params",
     "fit_section",
     "fit_sweeps",
-    "fit_sweeps_at_bias_amplitude",
+    "select_sweeps_at_amplitude",
     "gain_corrected_iq",
     "nonlinear_model_iq",
     "skewed_model_magnitude",

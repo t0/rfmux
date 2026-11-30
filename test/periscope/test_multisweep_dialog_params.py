@@ -1,4 +1,5 @@
 """Test that the multisweep dialog emits valid driver arguments and schedules."""
+from rfmux.tuning import BiasReport
 
 import inspect
 import math
@@ -340,7 +341,8 @@ def test_loading_sweep_settings_uses_the_tuned_catalog(qt_app, monkeypatch):
     from rfmux.tools.periscope import multisweep_dialog
 
     block = a_schedule()
-    report = find_bias_points(block, save=False)
+    find_bias_points(block, save=False)
+    report = BiasReport.from_dict(block["bias_report"])
     monkeypatch.setattr(multisweep_dialog, "load_multisweep_container",
                         lambda *args: {"module": block})
     dialog = _dialog(qt_app)

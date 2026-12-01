@@ -8,10 +8,7 @@ import urllib.error
 import click
 import pytest
 
-# rfmux firmware drives boards through POSIX terminals (termios, tty,
-# pexpect on a socket's fd), so it does not run on Windows
-pytest.importorskip("termios")
-from rfmux.tools import firmware    # noqa: E402
+from rfmux.tools import firmware
 
 pytestmark = pytest.mark.portable
 

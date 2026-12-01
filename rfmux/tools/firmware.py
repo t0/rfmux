@@ -50,7 +50,7 @@ and a fresh beacon:
 
 import bz2
 import click
-import curses
+import codecs
 import datetime
 import fru
 import functools
@@ -62,19 +62,15 @@ import logging
 import mimetypes
 import os
 import pathlib
-import pexpect
-import pexpect.fdpexpect
 import posixpath
 import re
 import select
 import socket
 import sys
 import tempfile
-import termios
 import threading
 import tqdm
 import time
-import tty
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -307,7 +303,7 @@ def resolve_image(arg: str, names: tuple[str, ...]
 
 
 class UDPStream:
-    """A connected UDP socket presented as a file-like stream for pexpect."""
+    """The UDP socket a board's netconsole is redirected to."""
 
     def __init__(self, crs_ip):
         # Discover which local address routes to the board (sends nothing).
@@ -320,22 +316,63 @@ class UDPStream:
         self.s.bind((self.ourip, 0))
 
         self.ncport = self.s.getsockname()[1]
-        self.s.connect((crs_ip, self.ncport))
-
-    def read(self, size):
-        return self.s.recv(size)
-
-    def write(self, data):
-        return self.s.send(data)
-
-    def fileno(self):
-        return self.s.fileno()
 
     def close(self):
-        try:
-            self.s.close()
-        except OSError:
-            pass  # fdspawn.close() may already have closed the underlying fd
+        self.s.close()
+
+
+class Timeout(Exception):
+    """What a netconsole expect() waited for did not arrive in time."""
+
+
+class Netconsole:
+    """Expect on a board's netconsole: U-Boot's console as text over a
+    connected UDP socket. Each read takes a whole datagram (a shorter one
+    would truncate it), and a line ends in "\n" on every platform: U-Boot
+    would take a "\r\n" as a second, empty line, which repeats some
+    commands."""
+
+    def __init__(self, sock: socket.socket, timeout: float = 10):
+        self.sock = sock
+        self.timeout = timeout
+        self.logfile_read = None    # a file that is sent what is read
+        self.before = ""            # the text ahead of the last match
+        self.match = None           # the last match
+        self._buffer = ""
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def sendline(self, line: str = "") -> None:
+        self.sock.send(f"{line}\n".encode())
+
+    def expect(self, patterns, timeout: float | None = None) -> int:
+        """The index of the pattern (a regex, or a list of them) whose
+        match starts earliest in what the board sent; the match and the
+        text ahead of it are consumed."""
+        regexes = [re.compile(p) for p in
+                   ([patterns] if isinstance(patterns, str) else patterns)]
+        deadline = time.monotonic() + (self.timeout if timeout is None
+                                       else timeout)
+        while True:
+            found = [(m.start(), i, m) for i, r in enumerate(regexes)
+                     if (m := r.search(self._buffer))]
+            if found:
+                _, index, self.match = min(found, key=lambda f: f[:2])
+                self.before = self._buffer[:self.match.start()]
+                self._buffer = self._buffer[self.match.end():]
+                return index
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Timeout(f"no {patterns!r} after "
+                              f"{self._buffer[-200:]!r}")
+            self.sock.settimeout(remaining)
+            try:
+                data = self.sock.recv(BUF_SIZE)
+            except socket.timeout:
+                continue
+            text = self._decoder.decode(data)
+            if self.logfile_read is not None:
+                self.logfile_read.write(text)
+            self._buffer += text
 
 class TqdmLogHandler(logging.Handler):
     """Route log records through tqdm.write so they don't corrupt progress bars."""
@@ -364,12 +401,15 @@ def send_xmodem(stream, child, serial, position, path):
     """Transfer a file to U-Boot's 'loadx' over xmodem on the raw socket."""
 
     child.sendline("loadx")
-    child.flush()
 
     def getc(size, timeout=1):
+        # xmodem's control bytes each come in a datagram of their own; a
+        # longer one is console text (loadx's banner), whose first bytes
+        # xmodem counts as one bad read. Receiving the whole datagram is
+        # what Windows needs: there a recv() shorter than it fails.
         stream.s.settimeout(timeout)
         try:
-            return stream.s.recv(size) or None
+            return stream.s.recv(BUF_SIZE)[:size] or None
         except socket.timeout:
             return None
 
@@ -536,6 +576,9 @@ def repl(stream, child, serial, position, cmd=None):
 
     sys.stdout.write(f"\r\nInteractive netconsole to CRS {serial}: Ctrl-] exits\r\n")
     sys.stdout.flush()
+
+    import termios
+    import tty
 
     sock = stream.s
     sock.setblocking(False)
@@ -844,14 +887,16 @@ def handle_board(crs_ip, crs_port, beacon_version, serial, action, position,
                 f"ncinport:{stream.ncport}\n"
                 f"ncoutport:{stream.ncport}\n\n"
             ).encode("utf-8")
+            # Sent before connecting: BSD refuses sendto() to another
+            # address on a connected UDP socket
             stream.s.sendto(fwresp, (crs_ip, crs_port))
+            stream.s.connect((crs_ip, stream.ncport))
 
-            child = pexpect.fdpexpect.fdspawn(stream.fileno(), timeout=10,
-                                      encoding="utf-8")
+            child = Netconsole(stream.s)
             if verbose:
                 # Everything the board sends (which echoes our input back)
-                # lands on stdout. xmodem traffic bypasses pexpect and stays
-                # out of the log.
+                # lands on stdout. xmodem traffic bypasses the console and
+                # stays out of the log.
                 child.logfile_read = TqdmStdoutRedirect()
 
             # Wake U-Boot and land on a fresh prompt before the transcript.
@@ -862,7 +907,6 @@ def handle_board(crs_ip, crs_port, beacon_version, serial, action, position,
                         break
                 except socket.timeout:
                     break
-            child.flush()
             child.sendline("")
             child.expect(PROMPT)
 
@@ -871,12 +915,9 @@ def handle_board(crs_ip, crs_port, beacon_version, serial, action, position,
                 child.sendline("reset")
                 child.expect("resetting", timeout=5)
         finally:
-            # fdspawn borrows the socket's fd; let the stream own teardown so we
-            # don't close the fd out from under the socket object.
             stream.close()
-    except (pexpect.TIMEOUT, pexpect.EOF) as e:
-        log.error("[%s] netconsole conversation failed: %r\n  last output: %r",
-                  serial, e, getattr(e, "value", None))
+    except Timeout as e:
+        log.error("[%s] netconsole conversation failed: %s", serial, e)
         ok = False
     except Exception:
         log.exception("[%s] worker crashed", serial)
@@ -962,6 +1003,8 @@ def run_actions(ctx, actions, **_):
 @cli.command(name="discover")
 @click.pass_context
 def discover(ctx):
+    import curses
+
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind((ctx.obj["bind"], ctx.obj["discovery_port"]))
@@ -972,6 +1015,8 @@ def discover(ctx):
             pass
 
 def _discover_loop(stdscr, sock):
+    import curses
+
     curses.curs_set(0)
     stdscr.nodelay(True)
     boards = {}
@@ -1186,6 +1231,10 @@ def repl_cmd(ctx, command):
     setup for a human, who can reset the board themselves.
     """
     serials = board_serials(ctx)
+    if command is None and sys.platform == "win32":
+        raise click.UsageError(
+            "the interactive repl needs a POSIX terminal; on Windows, give "
+            "repl a COMMAND to run")
     if command is None and (serials == ("any",) or len(set(serials)) != 1):
         raise click.UsageError(
             "interactive repl needs exactly one specific --serial")

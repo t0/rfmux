@@ -40,7 +40,6 @@ dependencies = [
   "matplotlib",
   "numba",  # Required for high-performance physics calculations in MockCRS
   "numpy",
-  "pexpect",
   "psutil",
   # "rfmux parser --dirfile" and the dirfile "rfmux record" writes.  The
   # wheels (Linux x86_64, macOS, Windows) carry libgetdata themselves;

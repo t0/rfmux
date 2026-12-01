@@ -1020,33 +1020,37 @@ def _discover_loop(stdscr, sock):
     curses.curs_set(0)
     stdscr.nodelay(True)
     boards = {}
+    # How long a key waits to be seen when no beacon arrives
+    sock.settimeout(0.1)
     while stdscr.getch() not in (ord("q"), 27):
-        if sock in select.select([sock, sys.stdin], [], [], 1.0)[0]:
-            try:
-                data, (ip, _) = sock.recvfrom(BUF_SIZE)
-                _, headers = parse_fwreq(data)
-                key = headers.get("Serial", ip)
-                boards[key] = (ip, headers, boards.get(key, (0, 0, time.time()))[2], time.time())
-            except (ValueError, UnicodeDecodeError):
-                pass
-            now = time.time()
-            h, w = stdscr.getmaxyx()
-            stdscr.erase()
-            stdscr.addnstr(0, 0, f"CRS Discovery", w-1, curses.A_NORMAL)
-            stdscr.addnstr(1, 0,
-                f"{'serial':<8} {'bootloader':<10} {'ip':<15} {'first seen':<17} {'last seen':<17} "
-                f"{'revision':<8} {'crate':<7} {'slot':<7} bootloader date".ljust(w-1),
-                w-1, curses.A_REVERSE
+        try:
+            data, (ip, _) = sock.recvfrom(BUF_SIZE)
+        except socket.timeout:
+            continue
+        try:
+            _, headers = parse_fwreq(data)
+            key = headers.get("Serial", ip)
+            boards[key] = (ip, headers, boards.get(key, (0, 0, time.time()))[2], time.time())
+        except (ValueError, UnicodeDecodeError):
+            pass
+        now = time.time()
+        h, w = stdscr.getmaxyx()
+        stdscr.erase()
+        stdscr.addnstr(0, 0, f"CRS Discovery", w-1, curses.A_NORMAL)
+        stdscr.addnstr(1, 0,
+            f"{'serial':<8} {'bootloader':<10} {'ip':<15} {'first seen':<17} {'last seen':<17} "
+            f"{'revision':<8} {'crate':<7} {'slot':<7} bootloader date".ljust(w-1),
+            w-1, curses.A_REVERSE
+        )
+        seen = lambda x: f"{time.strftime('%H:%M:%S', time.localtime(x))} ({now-x:.0f}s)"
+        for y, (s, (ip, hd, f, t)) in enumerate(sorted(boards.items())[:h-2], 2):
+            stdscr.addnstr(y, 0,
+                f"{s:<8} {hd.get('Bootloader', '-'):<10} {ip:<15} {seen(f):<17} {seen(t):<17} "
+                f"{hd.get('Revision', '-'):<8} {hd.get('Crate Serial', '-'):<7} "
+                f"{hd.get('Crate Slot', hd.get('Backplane Slot', '-')):<7} {hd.get('Bootloader Date', '-')}",
+                w-1, curses.A_DIM if now-t > 10 else 0
             )
-            seen = lambda x: f"{time.strftime('%H:%M:%S', time.localtime(x))} ({now-x:.0f}s)"
-            for y, (s, (ip, hd, f, t)) in enumerate(sorted(boards.items())[:h-2], 2):
-                stdscr.addnstr(y, 0,
-                    f"{s:<8} {hd.get('Bootloader', '-'):<10} {ip:<15} {seen(f):<17} {seen(t):<17} "
-                    f"{hd.get('Revision', '-'):<8} {hd.get('Crate Serial', '-'):<7} "
-                    f"{hd.get('Crate Slot', hd.get('Backplane Slot', '-')):<7} {hd.get('Bootloader Date', '-')}",
-                    w-1, curses.A_DIM if now-t > 10 else 0
-                )
-            stdscr.refresh()
+        stdscr.refresh()
 
 # In a chain, list goes last: an argument after it is taken as its REF.
 @cli.command(name="list")

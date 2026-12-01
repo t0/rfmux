@@ -1,6 +1,6 @@
 /* fastrxd: AF_XDP setup, packet ingest, and multi-client dispatch.
  *
- * Usage: sudo fastrxd -i <ifname> [--frame-headroom=N] [--uid=UID] [--gid=GID]
+ * Usage: sudo fastrxd -i <ifname> [--uid=UID] [--gid=GID]
  *
  * Starts as root to perform privileged setup once: asks the kernel what the
  * driver offers AF_XDP, attaches the embedded XDP filter, creates UMEM and a
@@ -266,12 +266,6 @@ static uint32_t query_zc_max_segs(const std::string& ifname, int ifindex) {
 	return err ? 0 : q.xdp_zc_max_segs;
 }
 
-/* Ethernet frame headers XDP hands us verbatim (validity checks belong at the
- * BPF, not here). */
-constexpr size_t kNetHdrLen = sizeof(struct ethhdr)
-		+ sizeof(struct iphdr)
-		+ sizeof(struct udphdr);
-
 /* Space XDP reserves ahead of every packet in its chunk. */
 constexpr uint32_t kXdpHeadroom = 256; /* XDP_PACKET_HEADROOM */
 
@@ -290,14 +284,14 @@ static uint32_t pipelines_within_mtu(uint32_t mtu) {
 
 /* The largest MTU at which the kernel lets a driver that receives one chunk
  * per packet bind zero-copy.  Mirrors xp_assign_dev(): a chunk offers its
- * size less XDP_PACKET_HEADROOM and our headroom, rounded down to 128, and
+ * size less XDP_PACKET_HEADROOM, rounded down to 128, and
  * the MTU plus Ethernet, two VLAN tags and FCS (26 bytes) must fit.
  *
  * The chunk cannot be enlarged past this: xdp_umem_reg() refuses one bigger
  * than a page, so on x86-64 no zero-copy buffer exceeds 4096 bytes and any
  * driver without multi-buffer support is capped here. */
-static uint32_t single_chunk_mtu_limit(uint32_t frame_headroom) {
-	uint32_t frame = (FASTRXD_FRAME_SIZE - kXdpHeadroom - frame_headroom) & ~127u;
+static uint32_t single_chunk_mtu_limit() {
+	uint32_t frame = (FASTRXD_FRAME_SIZE - kXdpHeadroom) & ~127u;
 	return frame - 26;
 }
 
@@ -354,7 +348,7 @@ public:
 	 * ring.  multi_buffer says whether a packet may span UMEM chunks on this
 	 * NIC.  Throws std::runtime_error on any failure, so a partly-built
 	 * Session is destroyed rather than leaked. */
-	Session(const std::string& ifname, uint32_t frame_headroom, bool multi_buffer);
+	Session(const std::string& ifname, bool multi_buffer);
 
 	/* Releases the XDP program, which is attached to the netdev.
 	 * Everything else (memfds, mappings, sockets, UMEM) is reclaimed by
@@ -454,7 +448,7 @@ public:
 };
 
 /* Create and map the shared control region. */
-Session::Session(const std::string& ifname, uint32_t frame_headroom, bool multi_buffer) {
+Session::Session(const std::string& ifname, bool multi_buffer) {
 	int err;
 
 	/* signedness for ifindex is oddly inconsistent */
@@ -500,37 +494,12 @@ Session::Session(const std::string& ifname, uint32_t frame_headroom, bool multi_
 			PROT_READ | PROT_WRITE, MAP_SHARED, memfd, 0)))
 		fail("mmap umem: {}", std::strerror(errno));
 
-	/* frame_headroom positions the sample payload within the UMEM frame:
-	 * d->addr in the rx path points to frame_base + XDP_PACKET_HEADROOM(256) +
-	 * frame_headroom. */
-	if (frame_headroom >= FASTRXD_FRAME_SIZE - kXdpHeadroom)
-		fail("frame_headroom={} exceeds kernel limit ({})",
-			frame_headroom, FASTRXD_FRAME_SIZE - kXdpHeadroom - 1);
-
-	/* Where a packet may span frames, refuse a headroom that would split a
-	 * pipeline block across two of them: clients index each pipeline's
-	 * samples at a single offset, so a block must lie wholly within one
-	 * frame.  512-byte alignment of the payload guarantees that:
-	 * (256 + frame_headroom + net_hdr(42) + pkt_hdr(86)) % 512 == 0, i.e.
-	 * frame_headroom = 128.  A NIC that delivers one frame per packet
-	 * cannot split anything, and every byte of headroom there is a byte
-	 * less of packet. */
-	constexpr size_t kBlockBytes = SAMPLES_PER_PIPELINE * 2 * sizeof(int16_t);
-	size_t payload_at = kXdpHeadroom + frame_headroom + kNetHdrLen +
-			sizeof(fastrx_packet_header);
-	if (multi_buffer && payload_at % kBlockBytes)
-		fail("frame_headroom={} puts the payload at frame offset {}, which is not "
-			"a multiple of the {}-byte pipeline block: a block would straddle "
-			"a frame boundary and be unreadable.  Try {}.",
-			frame_headroom, payload_at, kBlockBytes,
-			frame_headroom + (kBlockBytes - payload_at % kBlockBytes));
-
 	/* FILL and RX rings are sized to the whole UMEM pool */
 	xsk_umem_config umem_cfg = {
 		.fill_size = FASTRXD_NUM_FRAMES,
 		.comp_size = XSK_RING_CONS__DEFAULT_NUM_DESCS,
 		.frame_size = FASTRXD_FRAME_SIZE,
-		.frame_headroom = frame_headroom,
+		.frame_headroom = 0,
 		.flags = 0,
 	};
 	if ((err = xsk_umem__create(&umem, umem_area, FASTRXD_UMEM_SIZE, &fill, &comp, &umem_cfg)))
@@ -584,9 +553,9 @@ Session::Session(const std::string& ifname, uint32_t frame_headroom, bool multi_
 		if (-err == EINVAL)
 			fail("xsk_socket__create({}): {}\n"
 				"the interface MTU ({}) may be larger than a zero-copy frame on "
-				"this NIC can hold (at most {} with frame_headroom={})",
+				"this NIC can hold (at most {})",
 				ifname.c_str(), std::strerror(-err), if_mtu(ifname),
-				single_chunk_mtu_limit(frame_headroom), frame_headroom);
+				single_chunk_mtu_limit());
 		fail("xsk_socket__create({}): {}", ifname.c_str(), std::strerror(-err));
 	}
 
@@ -651,8 +620,8 @@ Session::Session(const std::string& ifname, uint32_t frame_headroom, bool multi_
 }
 
 /* Fragment list for one packet, accumulated as RX descriptors arrive.
- * With XDP_USE_SG a packet may span multiple UMEM frames; the header lives in
- * frag[0] and the sample payload follows at a deterministic offset. */
+ * With XDP_USE_SG a packet may span multiple UMEM frames, split wherever the
+ * NIC's buffers end; the header lives in frag[0]. */
 struct PendingPkt {
 	struct Frag {
 		uint64_t frame; /* UMEM frame base (for fill-ring return) */
@@ -844,47 +813,12 @@ private:
 	void dispatch_packet(const PendingPkt& pkt, const ValidatedHdr& hdr, uint32_t eligible) {
 		rx_packets_++;
 
-		/* Map each pipeline to an absolute UMEM offset, following the fragment
-		 * chain where the payload spans two frames.  validate() has already
-		 * established that every present pipeline contributes a full block. */
-		size_t cum[FASTRXD_MAX_PKT_FRAGS + 1] = {};
-		for (int i = 0; i < pkt.n_frags; i++)
-			cum[i + 1] = cum[i] + pkt.frag[i].len;
-
-		const size_t block = SAMPLES_PER_PIPELINE * 2 * sizeof(int16_t);
-		size_t at = kNetHdrLen + sizeof(fastrx_packet_header);
-
 		fastrxd_desc desc = {};
-		for (int p = 0; p < NUM_PIPELINES; p++) {
-			if (!(hdr.pipe_snapshot & (1u << p)))
-				continue; /* absent */
-
-			/* Which fragment holds this block?  It must lie wholly
-			 * inside one. */
-			int f = -1;
-			for (int i = 0; i < pkt.n_frags; i++)
-				if (at >= cum[i] && at + block <= cum[i + 1]) {
-					f = i;
-					break;
-				}
-
-			/* Supposedly unreachable: the constructor rejects any
-			 * frame_headroom that would put the payload off a
-			 * block boundary, and blocks follow consecutively from
-			 * there, so each lies wholly inside one fragment. */
-			if (f < 0)
-				die("pipeline %d block at packet offset %zu straddles a frame "
-					"boundary; frame_headroom validation should have made this "
-					"impossible", p, at);
-
-			desc.payload_off[p] = pkt.frag[f].off + (at - cum[f]);
-			at += block;
-		}
-
-		/* Every frame the payload touches, each released once by each client. */
 		desc.n_frags = (uint8_t)pkt.n_frags;
-		for (int i = 0; i < pkt.n_frags; i++)
-			desc.frame_addr[i] = pkt.frag[i].frame;
+		for (int i = 0; i < pkt.n_frags; i++) {
+			desc.frag_off[i] = pkt.frag[i].off;
+			desc.frag_len[i] = pkt.frag[i].len;
+		}
 		desc.hdr = hdr;
 
 		/* "eligible" contains the recipient set in bitmask form */
@@ -896,7 +830,7 @@ private:
 
 		/* Claim the frame: publish the set of clients that will owe a release. */
 		for (int i = 0; i < pkt.n_frags; i++)
-			s_.frame_owners_at(desc.frame_addr[i])
+			s_.frame_owners_at(pkt.frag[i].frame)
 					.store(eligible, std::memory_order_relaxed);
 
 		uint32_t cand = eligible;
@@ -971,7 +905,7 @@ private:
 				const xdp_desc* d = xsk_ring_cons__rx_desc(&s_.rx, idx_rx + i);
 
 				if (i + kPrefetchAhead < avail) {
-					/* The header straddles two lines at the default headroom. */
+					/* The header straddles two cache lines. */
 					const xdp_desc* pf = xsk_ring_cons__rx_desc(&s_.rx,
 							idx_rx + i + kPrefetchAhead);
 					const char* p = static_cast<const char*>(s_.umem_area)
@@ -1050,9 +984,8 @@ private:
 				if (nf > FASTRXD_MAX_PKT_FRAGS)
 					continue;       /* corrupt descriptor; leave it alone */
 				for (unsigned i = 0; i < nf; i++) {
-					uint64_t fa = d.frame_addr[i];
-					if (fa % FASTRXD_FRAME_SIZE != 0 ||
-							fa / FASTRXD_FRAME_SIZE >= FASTRXD_NUM_FRAMES)
+					uint64_t fa = fastrxd_frame_of(d.frag_off[i]);
+					if (fa / FASTRXD_FRAME_SIZE >= FASTRXD_NUM_FRAMES)
 						continue;
 					auto& owners = s_.frame_owners_at(fa);
 					if (owners.fetch_and(~(1u << c), std::memory_order_acq_rel) == (1u << c))
@@ -1246,8 +1179,6 @@ static int listen_socket(const char* path, uid_t uid, gid_t gid) {
 static void usage(FILE* out, const char* argv0) {
 	std::fprintf(out, "usage: sudo %s -i <ifname> [options]\n", argv0);
 	std::fprintf(out, " -i, --interface=IFNAME interface to capture from (required)\n");
-	std::fprintf(out, " -r, --frame-headroom=N UMEM headroom bytes (default: 128 where a\n"
-	                  "                        packet may span frames, else 0)\n");
 	std::fprintf(out, " -u, --uid=UID drop privileges to UID (default: $SUDO_UID)\n");
 	std::fprintf(out, " -g, --gid=GID drop privileges to GID (default: $SUDO_GID)\n");
 	std::fprintf(out, " -s, --socket-path=PATH listen path (default: "
@@ -1260,11 +1191,6 @@ static void usage(FILE* out, const char* argv0) {
 }
 
 int main(int argc, char** argv) {
-	/* Chosen from the NIC's capabilities below unless -r says otherwise (see
-	 * the Session constructor for the arithmetic). */
-	uint32_t frame_headroom = 0;
-	bool frame_headroom_set = false;
-
 	uint32_t uid = 0;
 	uint32_t gid = 0;
 	/* nullptr until we know ifname, since the default is derived from it. */
@@ -1273,7 +1199,6 @@ int main(int argc, char** argv) {
 
 	static const struct option long_opts[] = {
 		{ "interface", required_argument, nullptr, 'i' },
-		{ "frame-headroom", required_argument, nullptr, 'r' },
 		{ "uid", required_argument, nullptr, 'u' },
 		{ "gid", required_argument, nullptr, 'g' },
 		{ "socket-path", required_argument, nullptr, 's' },
@@ -1284,22 +1209,11 @@ int main(int argc, char** argv) {
 	};
 
 	int opt;
-	while ((opt = getopt_long(argc, argv, "i:r:u:g:s:vch", long_opts, nullptr)) != -1) {
+	while ((opt = getopt_long(argc, argv, "i:u:g:s:vch", long_opts, nullptr)) != -1) {
 		switch (opt) {
 		case 'i':
 			ifname = optarg;
 			break;
-		case 'r': {
-			char* end;
-			unsigned long v = std::strtoul(optarg, &end, 0);
-			if (*end != '\0' || v > 4095u) {
-				std::fprintf(stderr, "fastrxd: invalid frame_headroom %s\n", optarg);
-				return 1;
-			}
-			frame_headroom = (uint32_t)v;
-			frame_headroom_set = true;
-			break;
-		}
 		case 'u':
 			if (!parse_id(optarg, &uid)) {
 				std::fprintf(stderr, "fastrxd: invalid uid '%s'\n", optarg);
@@ -1388,13 +1302,10 @@ int main(int argc, char** argv) {
 
 	uint32_t zc_max_segs = query_zc_max_segs(ifname, ifindex);
 	bool multi_buffer = zc_max_segs != 1;
-	if (!frame_headroom_set)
-		frame_headroom = multi_buffer ? 128 : 0;
 	if (verbose)
 		std::fprintf(stderr, "fastrxd: %s: a zero-copy packet may span %s UMEM "
-			"frames; frame_headroom=%u\n", ifname,
-			zc_max_segs ? std::format("{}", zc_max_segs).c_str() : "unreported",
-			frame_headroom);
+			"frames\n", ifname,
+			zc_max_segs ? std::format("{}", zc_max_segs).c_str() : "unreported");
 
 	/* The MTU decides which packets the NIC admits at all, and on a NIC that
 	 * receives one frame per packet, whether zero-copy can bind. */
@@ -1403,21 +1314,19 @@ int main(int argc, char** argv) {
 		warn("cannot read the MTU of %s: %s", ifname, std::strerror(errno));
 	else {
 		if (!multi_buffer) {
-			uint32_t limit = single_chunk_mtu_limit(frame_headroom);
+			uint32_t limit = single_chunk_mtu_limit();
 			if ((uint32_t)mtu > limit)
 				die("%s: MTU %d needs more than one zero-copy buffer, and this "
 					"driver cannot spread a packet across several.  A buffer "
 					"cannot exceed a page (%u bytes), so the MTU here can be at "
-					"most %u (frame_headroom=%u); the NIC's own maximum does not "
-					"enter into it.\n"
+					"most %u; the NIC's own maximum does not enter into it.\n"
 					"fastrxd: run:  sudo ip link set dev %s mtu %u",
-					ifname, mtu, FASTRXD_FRAME_SIZE, limit, frame_headroom,
-					ifname, limit);
+					ifname, mtu, FASTRXD_FRAME_SIZE, limit, ifname, limit);
 		}
 		if ((uint32_t)mtu < kStreamMtu) {
 			uint32_t want = kStreamMtu;
 			if (!multi_buffer)
-				want = std::min(want, single_chunk_mtu_limit(frame_headroom));
+				want = std::min(want, single_chunk_mtu_limit());
 			warn("%s: MTU %d admits packets of at most %u of %d pipelines; the "
 				"NIC discards larger ones", ifname, mtu,
 				pipelines_within_mtu((uint32_t)mtu), NUM_PIPELINES);
@@ -1435,7 +1344,7 @@ int main(int argc, char** argv) {
 	 * it lacks the privilege to detach and must not try. */
 	std::unique_ptr<Session> sess;
 	try {
-		sess = std::make_unique<Session>(ifname, frame_headroom, multi_buffer);
+		sess = std::make_unique<Session>(ifname, multi_buffer);
 	} catch (const std::exception& e) {
 		std::fprintf(stderr, "fastrxd: %s\n", e.what());
 		return 1;

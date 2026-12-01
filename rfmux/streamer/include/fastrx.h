@@ -10,7 +10,12 @@
 #endif
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+
+#include <linux/if_ether.h>
+#include <linux/ip.h>
+#include <linux/udp.h>
 
 #include "packet.h"
 
@@ -28,21 +33,12 @@
 #define FASTRXD_UMEM_SIZE  ((uint64_t)FASTRXD_NUM_FRAMES * FASTRXD_FRAME_SIZE)
 
 struct fastrxd_desc {
-	/* Where each pipeline's samples start, as an absolute UMEM offset.  Zero
-	 * means the transmitter is not sending that pipeline -- offset 0 is inside
-	 * the first frame's XDP headroom, so it can never be a real payload.
-	 *
-	 * One offset per pipeline rather than a base plus a stride, because the
-	 * payload need not be contiguous: pipeline blocks are 512 bytes and
-	 * 512-byte aligned, so a block is never itself split, but the boundary
-	 * between two of them can fall on a frame edge.  Resolving that here means
-	 * a client indexes by pipe number and never reasons about fragments. */
-	uint64_t payload_off[NUM_PIPELINES];
-
-	/* Frames this packet's payload occupies, each to be released once.  Distinct
-	 * entries: a client holds a reference to every frame it can read from, so it
-	 * must clear its ownership bit in each. */
-	uint64_t frame_addr[FASTRXD_MAX_PKT_FRAGS];
+	/* The packet as the NIC delivered it: fragment i is frag_len[i] bytes at
+	 * UMEM offset frag_off[i], fragment 0 starting with the Ethernet header.
+	 * Where a packet splits is the NIC's business (its buffer size), so
+	 * nothing here assumes a layout. */
+	uint64_t frag_off[FASTRXD_MAX_PKT_FRAGS];
+	uint32_t frag_len[FASTRXD_MAX_PKT_FRAGS];
 	uint8_t  n_frags;
 
 	/* The wire header exactly as received, validated by fastrxd (magic,
@@ -50,6 +46,17 @@ struct fastrxd_desc {
 	 * present) before this descriptor was published. */
 	struct fastrx_packet_header hdr;
 };
+
+/* Ethernet, IPv4 (no options) and UDP headers, ahead of the stream's own:
+ * XDP hands them over verbatim, and checking them is the XDP filter's job */
+inline constexpr size_t kNetHdrLen = sizeof(struct ethhdr)
+		+ sizeof(struct iphdr)
+		+ sizeof(struct udphdr);
+
+/* The UMEM frame a fragment lies in: what a client releases, once each. */
+static inline uint64_t fastrxd_frame_of(uint64_t frag_off) {
+	return frag_off & ~(uint64_t)(FASTRXD_FRAME_SIZE - 1);
+}
 
 /* Single-producer/single-consumer rings shared across the process boundary.
  *

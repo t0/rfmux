@@ -100,8 +100,9 @@ protected:
 	 * iq   one pointer per pipeline, indexed by absolute pipe number. A pipe
 	 *      the transmitter is not sending is nullptr, so a subclass tests
 	 *      presence rather than decoding hdr.pipe_snapshot itself. Every
-	 *      non-null pointer aims into UMEM and dies the moment this returns:
-	 *      copy anything you intend to keep.
+	 *      non-null pointer aims into UMEM (or at a copy of a block the NIC
+	 *      split across frames) and dies the moment this returns: copy
+	 *      anything you intend to keep.
 	 * hdr  the wire header, copied into the descriptor rather than pointing at
 	 *      UMEM, so unlike the iq pointers it outlives the call. Carries seq,
 	 *      the IRIG-B timestamp, sample_trunc, module, tag and serial.
@@ -336,20 +337,43 @@ private:
 			 * stream" from "we kept nothing". */
 			last_snapshot_.store(d.hdr.pipe_snapshot, std::memory_order_relaxed);
 
-			/* One pointer per pipeline, nullptr where absent. */
+			/* One pointer per pipeline, nullptr where absent.  A packet is
+			 * at most two fragments split where the NIC's first buffer
+			 * ends, so a block lies in one or the other, or straddles the
+			 * split and is copied whole (at most one per packet). */
+			static_assert(FASTRXD_MAX_PKT_FRAGS == 2, "one split per packet, at most");
+			const auto* umem = static_cast<const uint8_t*>(umem_area_);
+			const uint8_t* f0 = umem + d.frag_off[0];
+			const uint8_t* f1 = umem + d.frag_off[1]; /* unused when n_frags == 1 */
+			const size_t n0 = d.frag_len[0];
+			constexpr size_t kBlock = sizeof(scratch_);
+
 			const int16_t* iq[NUM_PIPELINES] = {};
-			for (int p = 0; p < NUM_PIPELINES; p++)
-				if (d.payload_off[p])
-					iq[p] = reinterpret_cast<const int16_t*>(
-						static_cast<const uint8_t*>(umem_area_) +
-						d.payload_off[p]);
+			size_t at = kPayloadAt;
+			for (int p = 0; p < NUM_PIPELINES; p++) {
+				if (!(d.hdr.pipe_snapshot & (1u << p)))
+					continue;
+				const uint8_t* src;
+				if (at + kBlock <= n0)
+					src = f0 + at;
+				else if (at >= n0)
+					src = f1 + (at - n0);
+				else {
+					auto* s = reinterpret_cast<uint8_t*>(scratch_);
+					std::memcpy(s, f0 + at, n0 - at);
+					std::memcpy(s + (n0 - at), f1, kBlock - (n0 - at));
+					src = s;
+				}
+				iq[p] = reinterpret_cast<const int16_t*>(src);
+				at += kBlock;
+			}
 
 			on_packet(iq, d.hdr);
 
 			/* Released the moment on_packet() returns: whatever the subclass
 			 * wanted, it has copied by now. */
 			for (unsigned i = 0; i < d.n_frags; i++)
-				frame_release(d.frame_addr[i]);
+				frame_release(fastrxd_frame_of(d.frag_off[i]));
 		}
 
 		/* Withdraw from fastrxd's dispatch mask, so the ring stops
@@ -367,6 +391,13 @@ private:
 
 	fastrxd_setup_reply meta_ = {};
 	void* umem_area_ = nullptr;
+
+	/* Where pipeline blocks start in a packet: present pipelines follow the
+	 * headers in pipe order */
+	static constexpr size_t kPayloadAt = kNetHdrLen + sizeof(struct fastrx_packet_header);
+
+	/* The one pipeline block a packet may split across its two frames */
+	alignas(64) int16_t scratch_[SAMPLES_PER_PIPELINE * 2];
 	fastrxd_ctl* ctl_ = nullptr;
 
 

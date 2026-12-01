@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.8.0](https://github.com/t0/rfmux/compare/v1.7.0...v1.8.0) (2026-12-01)
+
+
+### Features
+
+* **firmware:** add firmware discover subcommand to display CRS beacons ([63f67f1](https://github.com/t0/rfmux/commit/63f67f17b6f2b1d72805bba76e7c5cffbf3cf4b7))
+* **firmware:** capture v1.7.1. ([5fa21ec](https://github.com/t0/rfmux/commit/5fa21ecc7680c2ab887ba22506388618aa5780ac))
+* **firmware:** discover runs on Windows ([743228c](https://github.com/t0/rfmux/commit/743228c4a63906d11d9696bbabe63606e1c6a50b))
+* **parser:** --cic1, the 100 GbE CIC1 stream ([3fae4b0](https://github.com/t0/rfmux/commit/3fae4b09ed28f0a5d171a888658025fbf753e648))
+* **parser:** Parse AUX_SMA flag into dirfiles and text dump ([9e75411](https://github.com/t0/rfmux/commit/9e75411cf3cec3754b9d3c62b83f813191fb0096))
+* **qc:** move from PDF to HTML deliverables ([bcbc2a4](https://github.com/t0/rfmux/commit/bcbc2a4a2fe8d7d07186f22cac3c5ef4880ad058))
+* **tools:** rfmux monitor starts read only; stress test is a mode ([c25ba90](https://github.com/t0/rfmux/commit/c25ba90f28af483b54dbc09ec16aad65856d4f7a))
+* **tools:** rfmux monitor, a board power and thermal monitor ([38cd987](https://github.com/t0/rfmux/commit/38cd9878c6383d3f905be0e9a5299fd4d908fa5d))
+
+
+### Bug Fixes
+
+* **fastrxd:** read packets wherever the NIC splits them ([8b0dc85](https://github.com/t0/rfmux/commit/8b0dc85d341bfb750fda0d24eca6e47bd53e101d))
+* **fastrxd:** return what fits to the FILL ring; test on a veth pair in CI ([b1f3960](https://github.com/t0/rfmux/commit/b1f3960dd78ac6fcde57b1cdddbc90827fa219c2))
+* **firmware:** reflash-mmc and the other board commands run on Windows ([4c1b211](https://github.com/t0/rfmux/commit/4c1b2117a366cea91dcc019b5af46bfa91b5d8a0))
+* **firmware:** reflash-mmc: check hashes before using cached git-lfs downloads ([7e59234](https://github.com/t0/rfmux/commit/7e592342badee47221cd7095342617199c0ad2d4))
+* **firmware:** the xmodem progress bar counts bytes, as the others do ([0199a04](https://github.com/t0/rfmux/commit/0199a0488c07433ec815404a1727d5fc1a7fb421))
+* **periscope:** clamp slightly negative cable lengths to 0 ([3e373e7](https://github.com/t0/rfmux/commit/3e373e759a78f39b9a6bcc4740f747d045899ddb))
+* **streamer:** receive_batch returns what has arrived on macOS and Windows ([bf4e5d5](https://github.com/t0/rfmux/commit/bf4e5d5c12cf735f650aa2bad8984dc5574c0b59))
+
+
+### Documentation
+
+* **agents:** rough test counts that never need updating ([352ca4b](https://github.com/t0/rfmux/commit/352ca4baae7eaf9fae0a9bf253ea2eef4233ed8c))
+* **guides:** add rfmux monitor to the getting-started guide ([4739939](https://github.com/t0/rfmux/commit/47399398268af382be95dea9244c9a31fd8f49b9))
+
 ## [1.7.0](https://github.com/t0/rfmux/compare/v1.6.0...v1.7.0) (2026-10-13)
 
 

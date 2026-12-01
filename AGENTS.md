@@ -58,8 +58,9 @@ this project have kept asking for.
   act on. No artificial caps: use the system's value and warn if it is
   too low.
 - **Defaults and docs move together.** Changing a default updates every
-  example, tooltip, validation message and figure that cites it, and
-  the tier counts when tests are added.
+  example, tooltip, validation message and figure that cites it. Test
+  counts and runtimes are deliberately rough (exact ones are
+  merge-conflict magnets): never adjust them, and don't add exact ones.
 - **Judgement calls are listed** in the report with the choice made, so
   they can be overruled.
 - **Commit hygiene.** No attribution trailers. Stage explicit paths.
@@ -238,12 +239,15 @@ rfmux/
 
 ## Testing
 
+Sizes and times below are deliberately rough orders of magnitude, with
+room to grow. They never need adjusting when tests are added or removed.
+
 ```bash
-pytest --tier=quick                 # Edit loop: 1221 tests, ~1 min
-pytest --tier=portable              # No CRS, no GUI: 50 tests, ~9 s
-pytest --tier=full                  # All 1240 that run without a board, ~3.5 min
-pytest --tier=acquisition           # MockCRS server + real UDP: 19 tests, ~2.5 min (inside full)
-pytest --tier=hardware --serial 0024  # 75 tests, needs a real CRS
+pytest --tier=quick                 # Edit loop: > 1000 tests; ~1 minute
+pytest --tier=portable              # No CRS, no GUI: > 100 tests; ~10 seconds
+pytest --tier=full                  # All that run without a board: > 1000 tests; ~5 minutes
+pytest --tier=acquisition           # MockCRS server + real UDP (inside full): > 10 tests; ~3 minutes
+pytest --tier=hardware --serial 0024  # Needs a real CRS: > 50 tests
 pytest test/pulse_capture/          # One subsystem
 python -m rfmux.tools.periscope     # Launch Periscope
 ```

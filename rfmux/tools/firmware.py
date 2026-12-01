@@ -419,14 +419,15 @@ def send_xmodem(stream, child, serial, position, path):
     modem = xmodem.XMODEM(getc, putc, mode="xmodem1k")  # 1024-byte packets
 
     # Transfers are long; show progress so users don't conclude the flash has
-    # hung and power-cycle the board mid-write. One packet = 1 KiB.
-    npackets = -(-os.path.getsize(path) // 1024)
+    # hung and power-cycle the board mid-write. In bytes, as the other bars
+    # are; a packet is 1024 of them, the last padded.
+    size = os.path.getsize(path)
     with open(path, "rb") as fh, \
-            tqdm.tqdm(total=npackets, unit="KiB", unit_scale=True,
+            tqdm.tqdm(total=size, unit="B", unit_scale=True,
                       desc=f"[{serial}] xmodem",
                       position=position, leave=False) as bar:
         def progress(total, success, errors):
-            bar.update(success - bar.n)
+            bar.update(min(success * 1024, size) - bar.n)
         if not modem.send(fh, callback=progress):
             return False
 

@@ -16,7 +16,7 @@ import time as _time
 from typing import NamedTuple as _NamedTuple
 
 # Import C++ packet receiver and structures, and ensure version parity
-_PY_API_VERSION = 1  # must match _SO_API_VERSION in bindings.cpp
+_PY_API_VERSION = 2  # must match _SO_API_VERSION in bindings.cpp
 try:
     from ._receiver import _SO_API_VERSION
 except ModuleNotFoundError as e:
@@ -75,6 +75,8 @@ from ._receiver import (
 	PFB_PACKET_MAGIC,
 	STREAMER_PORT,
 	PFB_STREAMER_PORT,
+	CIC1_MULTICAST_GROUP,
+	CIC1_STREAMER_PORT,
 	PFB_PACKET_SIZE,
 	LONG_PACKET_SIZE,
 	SHORT_PACKET_SIZE,

@@ -28,6 +28,11 @@
 #define STREAMER_PORT 9876
 #define PFB_STREAMER_PORT 9877
 
+/* The CIC1 stream (100 GbE, from the board's eth1): readout packets at
+ * decimation stage 0, on a group and port of their own */
+#define CIC1_MULTICAST_GROUP "239.192.0.4"
+#define CIC1_STREAMER_PORT 9878
+
 /* Cross-platform packed struct support */
 #ifdef _MSC_VER
 # pragma pack(push, 1)

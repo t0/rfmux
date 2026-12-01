@@ -34,6 +34,8 @@ from rfmux.streamer import (
     get_multicast_socket,
     STREAMER_PORT,
     PFB_STREAMER_PORT,
+    CIC1_MULTICAST_GROUP,
+    CIC1_STREAMER_PORT,
     PFBPACKET_NSAMP_MAX,
     SS_PER_SECOND,
     PACKET_FLAGS_OVERRANGE,
@@ -274,6 +276,9 @@ Examples:
   # Parse PFB packets instead of readout packets
   %(prog)s -H rfmux0033.local --pfb -d ~/data/pfb.dirfile
 
+  # Parse the 100 GbE CIC1 stream, on the 100 GbE interface
+  %(prog)s -i enp1s0f0 --cic1 -d ~/data/cic1.dirfile
+
   # Write to dirfile using interface IP directly
   %(prog)s --interface-ip 192.168.1.100 -d ~/data/test.dirfile
 
@@ -308,6 +313,16 @@ Examples:
         "--pfb",
         action="store_true",
         help="Parse PFB packets instead of readout packets (port 9877)",
+    )
+
+    parser.add_argument(
+        "--cic1",
+        action="store_true",
+        help=(
+            "Parse the 100 GbE CIC1 stream (readout packets at decimation "
+            f"stage 0; group {CIC1_MULTICAST_GROUP}, port {CIC1_STREAMER_PORT}). "
+            "Needs -i or --interface-ip on the 100 GbE network"
+        ),
     )
 
     parser.add_argument(
@@ -372,6 +387,14 @@ Examples:
     if not (args.text or args.dirfile or args.drop_stats):
         parser.error(
             "Must specify at least one of --text, --dirfile, or --drop-stats is necessary"
+        )
+
+    if args.cic1 and args.pfb:
+        parser.error("--cic1 and --pfb are different streams: choose one")
+    if args.cic1 and args.hostname:
+        parser.error(
+            "--cic1 needs -i or --interface-ip: the stream comes from the "
+            "board's 100 GbE address, not HOST's"
         )
 
     if args.num_frames is not None and args.num_frames < 0:
@@ -448,7 +471,8 @@ def main_readout(args, serials, module_channels, interface_ip, board_stats):
     # Setup packet receiver with large buffer to reduce drops
     with get_multicast_socket(
         crs_hostname=args.hostname,
-        port=STREAMER_PORT,
+        port=CIC1_STREAMER_PORT if args.cic1 else STREAMER_PORT,
+        group=CIC1_MULTICAST_GROUP if args.cic1 else None,
         interface=interface_ip,
         buffer_size=67108864,
     ) as sock:

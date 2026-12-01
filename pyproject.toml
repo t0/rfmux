@@ -55,7 +55,7 @@ dependencies = [
   "simplejson",
   "sqlalchemy",
   "tqdm",
-  "tuber-client[async]>=0.18",
+  "tuber-client[async]>=0.18.8",
   "xmodem",
   # Intel Threading Building Blocks for numba parallel execution.
   # On macOS, you need libomp instead
@@ -105,6 +105,8 @@ fallback_version = "0.0.0"
 
 [tool.uv]
 exclude-newer = "3 weeks"
+# Ours: no cooling-off period for our own releases
+exclude-newer-package = { tuber-client = false }
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

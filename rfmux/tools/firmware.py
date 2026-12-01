@@ -19,10 +19,11 @@ Subcommands:
                        card, including /home)
 
 A RELEASE is [REF:]NAME, such as r1.7.0 or some_branch:r1.8.0, and is
-taken from main when REF is omitted. It is fetched as by "fetch", or taken
-from what it already downloaded; an existing file of that name takes
-precedence. reflash-spi refuses a release before r1.7.0, whose boot.bin
-bricks the board.
+taken from main when REF is omitted. It is fetched as by "fetch", which
+keeps what it already downloaded if the sha256 still matches (offline, that
+copy is used unchecked); an existing file of that name takes precedence.
+reflash-spi refuses a release before r1.7.0, whose boot.bin bricks the
+board.
   repl [COMMAND]       run one U-Boot command, or open an interactive console
   write-backplane-eeprom
                        program the crate backplane EEPROM behind each board's
@@ -55,6 +56,7 @@ import fru
 import functools
 import gzip
 import hashlib
+import http.client
 import json
 import logging
 import mimetypes
@@ -136,6 +138,16 @@ def _url(template: str, ref: str, path: str = "") -> str:
     return template.format(ref=urllib.parse.quote(ref, safe="/"), path=path)
 
 
+class GitHubUnavailable(click.ClickException):
+    """GitHub could not be asked: no connection, a timeout, a rate limit
+    or a server error, as opposed to answering that a thing is not there."""
+
+
+# What a request to GitHub raises when the network or GitHub fails it
+NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError,
+                  http.client.HTTPException)
+
+
 def firmware_tree(ref: str = DEFAULT_REF) -> dict:
     """{release: {name: (mode, path under firmware/)}} on ref, from one
     GitHub API request; GITHUB_TOKEN, when set, raises its rate limit."""
@@ -148,9 +160,19 @@ def firmware_tree(ref: str = DEFAULT_REF) -> dict:
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             tree = json.load(response)["tree"]
-    except urllib.error.URLError as error:
-        raise click.ClickException(
-            f"cannot reach GitHub: {error.reason}") from error
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise click.ClickException(
+                f"GitHub has no {ref}:firmware/ (no such branch, tag or "
+                "commit, or no firmware/ on it)") from error
+        hint = (" (GITHUB_TOKEN raises the rate limit)"
+                if error.code == 403 else "")
+        raise GitHubUnavailable(
+            f"GitHub: {error.code} {error.reason}{hint}") from error
+    except NETWORK_ERRORS as error:
+        raise GitHubUnavailable(
+            f"cannot reach GitHub: {getattr(error, 'reason', error)}"
+        ) from error
     releases: dict = {}
     for entry in tree:
         release, _, name = entry["path"].partition("/")
@@ -258,20 +280,29 @@ def fetch_release(release: str, dest: pathlib.Path, files=(),
 def resolve_image(arg: str, names: tuple[str, ...]
                   ) -> tuple[pathlib.Path, str | None]:
     """The file to flash, and the release it came from: arg itself if it
-    is a file; else the first of `names` that release [REF:]arg has, from
-    rfmux's data directory (where fetch leaves only verified files) or
-    fetched."""
+    is a file; else the first of `names` that release [REF:]arg has,
+    fetched into rfmux's data directory unless the copy there matches
+    the sha256 upstream. If GitHub cannot be asked (see
+    GitHubUnavailable), the cached copy is used unchecked."""
     if (path := pathlib.Path(arg)).is_file():
         return path, None
     ref, release = parse_release(arg)
     cache = release_dir(ref, release)
-    for name in names:
-        if (cache / name).is_file():
-            return cache / name, arg
-    tree = firmware_tree(ref)
-    name = next((n for n in names if n in tree.get(release, {})), names[0])
-    (fetched,) = fetch_release(release, cache, files=[name], tree=tree,
-                               ref=ref)
+    try:
+        tree = firmware_tree(ref)
+        name = next((n for n in names if n in tree.get(release, {})),
+                    names[0])
+        (fetched,) = fetch_release(release, cache, files=[name], tree=tree,
+                                   ref=ref)
+    except (GitHubUnavailable, *NETWORK_ERRORS) as error:
+        cached = next((cache / n for n in names if (cache / n).is_file()),
+                      None)
+        if cached is None:
+            raise click.ClickException(
+                f"cannot fetch {arg}: {error}") from error
+        log.warning("%s; using %s, not checked against %s",
+                    error, cached, ref)
+        return cached, arg
     return fetched, arg
 
 
@@ -1049,7 +1080,8 @@ def reflash_spi_cmd(ctx, file):
     """Write a boot.bin to QSPI flash.
 
     FILE|RELEASE is a boot.bin, or a release ([REF:]r1.7.0 or later) whose
-    boot.bin is fetched, or taken from what fetch already downloaded.
+    boot.bin is fetched, or taken from what fetch already downloaded if
+    its sha256 still matches the release's.
     """
     # A release before r1.7.0 has the older layout's boot.bin.
     # A release candidate (r1.6.2rc2) is gated as its release.
@@ -1077,10 +1109,11 @@ def reflash_mmc_cmd(ctx, image):
 
     IMAGE|RELEASE is a disk image, or a [REF:]release whose rootfs.wic.gz (before
     r1.7.0, rootfs.ext4.bz2) is fetched, or taken from what fetch already
-    downloaded. An image may be gzip-compressed (*.wic.gz), bzip2-compressed
-    (*.ext4.bz2) or raw; any but gzip is recompressed into a temporary gzip
-    file first, since the board-side write is U-Boot's gzwrite (and the
-    transfer is far slower per byte than gzip is).
+    downloaded if its sha256 still matches the release's. An image may be
+    gzip-compressed (*.wic.gz), bzip2-compressed (*.ext4.bz2) or raw; any
+    but gzip is recompressed into a temporary gzip file first, since the
+    board-side write is U-Boot's gzwrite (and the transfer is far slower
+    per byte than gzip is).
     """
     path, release = resolve_image(image,
                                   ("rootfs.wic.gz", "rootfs.ext4.bz2"))

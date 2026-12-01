@@ -368,7 +368,9 @@ async def test_an_empty_catalog_raises(crs_mock):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("version", ["1.7.1", "r1.8.0", "1.10.0", "2.0.0"])
+@pytest.mark.parametrize("version", [
+    "1.7.1", "r1.8.0", "1.10.0", "2.0.0", "v1.8.0-2ghz-rc2",
+])
 @pytest.mark.parametrize("initial_nco", [1e9, 3e9])
 async def test_wide_bias_uses_firmware_bandwidth(version, initial_nco):
     from rfmux.algorithms.operation.apply_bias import apply_bias

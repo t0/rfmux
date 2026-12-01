@@ -9,6 +9,7 @@ import asyncio
 import numpy as np
 from ...core.dac_scale import comb_drive_issues, dac_scale_dbm
 from ...core.hardware_map import macro
+from ..bandwidth import allowed_nco_bandwidth_hz
 from ...core.schema import CRS
 from ...core.transferfunctions import (
     convert_dacunits_to_dbm,
@@ -28,7 +29,7 @@ async def take_netanal(
     nsamps: int = 10,
     npoints: int = 5000,
     max_chans: int = 1023,
-    max_span: float = 500e6,
+    max_span: float | None = None,
     rotate_phase_to_0: bool = True,
     *,
     sweep_direction: str = "upward",
@@ -55,7 +56,10 @@ async def take_netanal(
         npoints: total frequency points.
         max_chans: maximum number of tones measured simultaneously.
             Must not exceed the board's available channel count.
-        max_span: maximum bandwidth per NCO setting, Hz.
+        max_span: maximum bandwidth per NCO setting, Hz. None uses the
+            firmware-dependent usable bandwidth. Explicit values must be
+            positive, finite and no larger than that bandwidth. The resolved
+            value is recorded in call_params.
         rotate_phase_to_0: rotate the trace so the first point in the sweep
             direction has zero phase.
         sweep_direction: ``"upward"`` or ``"downward"``; one per call.
@@ -134,6 +138,13 @@ async def take_netanal(
         merged = merge_modules(await asyncio.gather(*tasks))
         store.maybe_save(merged, "netanal", save=save, label=label)
         return merged
+
+    bandwidth_hz = await allowed_nco_bandwidth_hz(crs)
+    max_span = bandwidth_hz if max_span is None else float(max_span)
+    if not np.isfinite(max_span) or not 0 < max_span <= bandwidth_hz:
+        raise ValueError(
+            f"max_span must be positive and finite, and no larger than the "
+            f"usable NCO bandwidth of {bandwidth_hz / 1e6:g} MHz.")
 
     # Read the DAC scale here. The amplitude is a fraction of DAC full scale,
     # and this board gives the value of full scale now. A dBm amplitude uses

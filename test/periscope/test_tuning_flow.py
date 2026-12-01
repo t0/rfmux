@@ -3613,3 +3613,12 @@ def test_hysteresis_tab_explains_missing_pairs(qt_app):
     assert any(isinstance(item, pg.TextItem) and item.toPlainText() == "No usable up/down pairs"
                for item in widget.getPlotItem().items)
     widget.close()
+
+
+@pytest.mark.parametrize("span", [None, 400e6])
+def test_netanal_dialog_preserves_auto_or_explicit_bandwidth(qt_app, span):
+    dialog = NetworkAnalysisDialog(
+        params={"max_span": span}, module=1, dac_scales={1: -0.5})
+    assert dialog.get_parameters()["max_span"] == span
+    dialog.max_span_edit.setText("Auto")
+    assert dialog.get_parameters()["max_span"] is None

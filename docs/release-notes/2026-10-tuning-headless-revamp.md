@@ -279,12 +279,19 @@ dQ/df, the sweep it was read from with that sweep's fits, and any concern
 about the choice (`flagged_kind`, `flagged_because`). The ADC phase is not
 optimized.
 
-`apply_bias` tests a temporary firmware-version workaround until the board
-can report its bandwidth. It queries the firmware release before placing tones. Stable releases
-newer than r1.7.0 use a 2 GHz usable band (±1 GHz from the NCO); r1.7.0,
-older, unknown and prerelease versions keep 500 MHz. Pass
-`allow_nco_reset=False` to require the current NCO to reach every bias point.
-Multisweep region planning and network-analysis span defaults still use 500 MHz.
+`apply_bias`, `multisweep` and `take_netanal` use a temporary firmware-version
+check until the board can report its bandwidth. Stable releases newer than
+r1.7.0 and the wideband test firmware `v1.8.0-2ghz-rc2` use a 2 GHz usable
+band (±1 GHz from the NCO). Older, unknown and other prerelease versions
+keep 500 MHz. `apply_bias(…, allow_nco_reset=False)` requires the current
+NCO to reach every bias point. Multisweep groups resonators into bands that
+include their full sweep widths; each individual sweep must fit one band.
+
+`take_netanal` defaults to `max_span=None`, selecting the usable bandwidth
+automatically. Set `max_span` in Hz to request a smaller span; a larger span
+is rejected before programming. The saved `call_params["max_span"]` records
+the resolved span. In Periscope, enter `Auto` in **Max Span (MHz)** or enter
+a numeric span in MHz. Saved explicit spans remain explicit when reloaded.
 
 `apply_bias` saves the applied catalog as `bias_catalog_<date>_<time>.pkl`,
 with the NCO and DAC scale setting read back from the board. Read it with

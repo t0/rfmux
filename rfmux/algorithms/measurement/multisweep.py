@@ -15,10 +15,10 @@ from dataclasses import dataclass
 
 from ...core.dac_scale import comb_drive_issues, dac_scale_dbm
 from ...core.hardware_map import macro
+from ..bandwidth import allowed_nco_bandwidth_hz
 from ...core.schema import CRS
 from ...core.resonators import BiasPoint, Resonator, ResonatorCatalog
 from ...core.transferfunctions import (
-    ALLOWED_NCO_BANDWIDTH_HZ,
     convert_dacunits_to_dbm,
     convert_roc_to_volts,
 )
@@ -267,6 +267,7 @@ async def _measure_sweep(
     module: int,
     sweep_direction: str,
     span_hz: float,
+    bandwidth_hz: float,
     npoints_per_sweep: int,
     nsamps: int,
     dac_scale: float | None,
@@ -311,14 +312,14 @@ async def _measure_sweep(
 
     # --- Group resonances by NCO regions ---
     # Regions are contiguous runs in frequency order, cut whenever adding the
-    # next resonator would push the run past the NCO's instantaneous bandwidth.
+    # next resonator would push the run past the NCO's usable bandwidth.
     sorted_targets = sorted(targets, key=lambda t: t.center_frequency_hz)
     nco_regions = []
     current_region = [sorted_targets[0]]
     region_min = sorted_targets[0].center_frequency_hz - span_hz / 2
 
     for t in sorted_targets[1:]:
-        if (t.center_frequency_hz + span_hz / 2) - region_min > ALLOWED_NCO_BANDWIDTH_HZ:
+        if (t.center_frequency_hz + span_hz / 2) - region_min > bandwidth_hz:
             nco_regions.append(current_region)
             current_region = [t]
             region_min = t.center_frequency_hz - span_hz / 2
@@ -492,7 +493,8 @@ async def multisweep(
         crs: CRS instance, supplied by the macro.
         catalog: resonators to sweep, with channel bindings and default
             centres and amplitudes from their bias points.
-        span_hz: full sweep width for each resonator, in Hz.
+        span_hz: full sweep width for each resonator, in Hz; must fit the
+            firmware-dependent usable NCO bandwidth.
         npoints_per_sweep: frequency points per sweep.
         amp: amplitude as a fraction of DAC full scale, or in dBm (see
             *amp_units*), or an ``AmplitudeSchedule``. With a catalog, None
@@ -722,6 +724,10 @@ async def multisweep(
         raise ValueError("npoints_per_sweep must be at least 2.")
     if span_hz <= 0:
         raise ValueError("span_hz must be positive.")
+    bandwidth_hz = await allowed_nco_bandwidth_hz(crs)
+    if span_hz > bandwidth_hz:
+        raise ValueError(
+            f"span_hz exceeds the usable NCO bandwidth of {bandwidth_hz / 1e6:g} MHz.")
     # --- End input validation ---
 
     # --- The sweeps: step outer, direction inner ----------------------------
@@ -751,6 +757,7 @@ async def multisweep(
                 module=module,
                 sweep_direction=direction,
                 span_hz=span_hz,
+                bandwidth_hz=bandwidth_hz,
                 npoints_per_sweep=npoints_per_sweep,
                 nsamps=nsamps,
                 dac_scale=dac_scale,

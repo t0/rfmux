@@ -117,7 +117,8 @@ async def apply_bias(
     Other channels are not cleared, and IQ rotation is not applied. To clear
     all existing tones first, call ``crs.clear_channels(module=...)``.
     The catalog is read without modification. Stable firmware newer than
-    r1.7.0 allows 2 GHz around the NCO; other versions allow 500 MHz.
+    r1.7.0 and v1.8.0-2ghz-rc2 allow 2 GHz around the NCO; other versions
+    allow 500 MHz.
 
     A bias point carrying the power it was measured at keeps that power: if
     the module's DAC scale has changed since, its amplitude is recomputed for

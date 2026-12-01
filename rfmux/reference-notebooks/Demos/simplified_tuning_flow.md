@@ -54,7 +54,9 @@ For a real array:
   needs an explicit address; otherwise leave it `None`.
 - Set `FMIN_HZ`, `FMAX_HZ`, and `NETANAL_POINTS` to cover your array with several
   samples across its narrowest resonance. The catalog applied here must fit
-  within the API's allowed 500 MHz band around one module's NCO.
+  within the firmware-dependent usable band around one module's NCO
+  (500 MHz on older firmware; 2 GHz on stable releases after r1.7.0 and
+  the wideband test firmware v1.8.0-2ghz-rc2).
 - Set the probe amplitude, amplitude schedule, and sweep span for your array
   and attenuation. Amplitudes are normalized DAC values. To give them in dBm,
   use `amp_units=crs.UNITS.DBM`, or `units="dbm"` on an `AmplitudeSchedule`.

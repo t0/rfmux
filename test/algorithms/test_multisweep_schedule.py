@@ -57,19 +57,15 @@ class FakeReadoutModule:
 
 
 class FakeCRS:
-    """A CRS with the three things the loop asks of one, and no measurement.
-
-    Everything that needs a board lives in ``_measure_sweep``, which the
-    ``sweeps`` fixture replaces; what is left up here is the decimation query
-    that bounds the channel count, the DAC scale every amplitude is recorded
-    against, and ``crs.module[m].index()`` for the key the result comes back
-    under.
-    """
+    """Board metadata for the schedule loop; fixtures replace measurement."""
 
     def __init__(self, decimation=6, dac_scale=1.0):
         self._decimation = decimation
         self._dac_scale = dac_scale
         self.module = {m: FakeReadoutModule(m) for m in range(1, 9)}
+
+    async def get_firmware_release(self):
+        return {"version": "1.7.0"}
 
     async def get_decimation(self):
         return self._decimation

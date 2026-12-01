@@ -154,7 +154,12 @@ class NetworkAnalysisDialog(QtWidgets.QDialog):
                        self.dac_scale_field.valueChanged):
             signal.connect(self._show_drive)
 
-        self.max_span_edit = self._number("max_span", DEFAULT_MAX_SPAN, 1e6)
+        span = self.params.get("max_span", DEFAULT_MAX_SPAN)
+        self.max_span_edit = QtWidgets.QLineEdit(
+            "Auto" if span is None else f"{float(span) / 1e6:g}")
+        self.max_span_edit.setToolTip(
+            "Auto uses the firmware-dependent usable bandwidth. "
+            "Enter MHz to request a smaller span.")
         form.addRow("Max Span (MHz):", self.max_span_edit)
 
         self.direction_combo = QtWidgets.QComboBox()
@@ -315,7 +320,8 @@ class NetworkAnalysisDialog(QtWidgets.QDialog):
                 'npoints': int(self.points_edit.text()),
                 'nsamps': int(self.samples_edit.text()),
                 'max_chans': int(self.max_chans_edit.text()),
-                'max_span': float(eval(self.max_span_edit.text())) * 1e6,
+                'max_span': (None if self.max_span_edit.text().strip().lower() == 'auto'
+                             else float(eval(self.max_span_edit.text())) * 1e6),
                 'sweep_direction': self.direction_combo.currentText(),
                 'label': self.label_edit.text().strip() or None,
             })

@@ -414,21 +414,23 @@ namespace packets {
 			process_packet(std::move(data));
 		}
 #else
-		// Non-Linux: use select + recv
+		// Non-Linux: select + recv, as MSG_WAITFORONE does: wait (up to
+		// the timeout) for the first packet only, then take what is
+		// already queued
 		std::vector<char> buffer(MAX_PACKET_SIZE);
 
 		for (size_t i = 0; i < batch_size; i++) {
-			// Setup select for timeout
 			fd_set readfds;
 			FD_ZERO(&readfds);
 			FD_SET(sockfd_, &readfds);
 
-			struct timeval *timeout_ptr = nullptr;
-			struct timeval timeout_val;
-			if (timeout_ms.has_value()) {
+			struct timeval timeout_val = {0, 0};
+			struct timeval *timeout_ptr = &timeout_val;
+			if (i == 0 && timeout_ms.has_value()) {
 				timeout_val.tv_sec = *timeout_ms / 1000;
 				timeout_val.tv_usec = (*timeout_ms % 1000) * 1000;
-				timeout_ptr = &timeout_val;
+			} else if (i == 0) {
+				timeout_ptr = nullptr;
 			}
 
 			int ready = select(sockfd_ + 1, &readfds, nullptr, nullptr, timeout_ptr);

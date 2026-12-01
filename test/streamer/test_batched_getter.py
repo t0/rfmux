@@ -137,3 +137,17 @@ def test_max_packets_bounds_a_batch():
         assert sizes == [4, 4, 2]           # the sentinel made a fourth, dropped
     finally:
         sock.close()
+
+
+def test_a_batch_returns_what_has_arrived_without_waiting_for_more():
+    """receive_batch waits for the first packet, not for batch_size: a
+    slow stream reaches its reader as it arrives."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock, \
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as send:
+        sock.bind(("127.0.0.1", 0))
+        receiver = streamer.ReadoutPacketReceiver(sock, reorder_window=1)
+        for seq in range(3):
+            send.sendto(bytes(readout_packet(seq)), sock.getsockname())
+        start = time.monotonic()
+        n = receiver.receive_batch(batch_size=256, timeout_ms=2000)
+        assert (n, time.monotonic() - start < 1.0) == (3, True)

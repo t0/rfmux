@@ -7,10 +7,10 @@ Fits are read from each sweep entry's ``fits`` dict::
     import example_plotting_fits as fitplots
 
     ms_module_output = multisweep_output[crs.module[1].index()]
-    fit_sweeps(ms_module_output)
-    fitplots.plot_fit_panels(ms_module_output, model="skewed")
+    fit_sweeps(ms_module_output, at_bias=True)
+    fitplots.plot_fit_panels(ms_module_output, model="skewed", at_bias=True)
     q_summary = fitplots.plot_fit_histograms(
-        ms_module_output, model="skewed", iterations=0, directions="upward")
+        ms_module_output, model="skewed", directions="upward")
     q_summary["Qr"]["median"]
 
 Skewed and nonlinear models use magnitude versus frequency; circle fits use
@@ -39,6 +39,7 @@ from rfmux.core.transferfunctions import convert_roc_to_dbm, convert_dacunits_to
 from rfmux.tuning import (
     collect_amplitude_iterations_for,
     collect_fit_params,
+    find_iteration_matching_amplitude,
     nonlinear_model_iq,
     skewed_model_magnitude,
 )
@@ -164,7 +165,8 @@ def _as_list(value):
     return list(value)
 
 
-def _collect(ms_module_output: dict, names, iterations, direction: str) -> dict:
+def _collect(ms_module_output: dict, names, iterations, direction: str,
+             at_bias: bool = False) -> dict:
     """Select sweeps as {name: {step: sweep}}."""
     if "results" not in ms_module_output:
         raise TypeError("Pass one module's multisweep output.")
@@ -182,7 +184,11 @@ def _collect(ms_module_output: dict, names, iterations, direction: str) -> dict:
     for name in names:
         selected = {}
         measured = collect_amplitude_iterations_for(ms_module_output, name)
+        bias_step = (find_iteration_matching_amplitude(ms_module_output, name)[1]
+                     if at_bias else None)
         for step in measured:
+            if at_bias and step != bias_step:
+                continue
             if iterations is not None and step not in iterations:
                 continue
             if direction in measured[step]:
@@ -211,10 +217,11 @@ def plot_fit_histograms(
     iterations and directions accept one value, several, or None for all.
     Use spread="percentile" and percentiles=(low, high) for a percentile
     interval instead of standard deviation. x_limits sets the shared Q range
-    for Q histograms and the Qr colour scale. Nonlinear fits also plot a on
-    a linear 0–1 axis. Only accepted fits are plotted.
-    Return full-precision median and spread for each Q, with spread_kind
-    ("stddev" or "percentile"), n, and total accepted fits before x_limits.
+    for Q histograms and the Qr colour scale. Nonlinear fits also plot positive
+    a values up to 1 on a log axis. Only accepted fits are plotted.
+    Return full-precision median and spread for each plotted parameter, with
+    spread_kind ("stddev" or "percentile"), n, and total accepted fits before
+    axis limits.
     A percentile spread uses the requested percentile ranks. Median and
     spread are None if n=0.
     """
@@ -231,10 +238,11 @@ def plot_fit_histograms(
     params = ("Qr", "Qc", "Qi") + (("a",) if model == "nonlinear" else ())
     values_by_param = {}
     for param in params:
-        limits = (0., 1.) if param == "a" else x_limits
         values = np.asarray([row["params"].get(param, np.nan) for row in rows])
-        values_by_param[param] = values[np.isfinite(values) &
-                                         (values >= limits[0]) & (values <= limits[1])]
+        lower, upper = (0., 1.) if param == "a" else x_limits
+        above_lower = values > lower if param == "a" else values >= lower
+        values_by_param[param] = values[np.isfinite(values) & above_lower &
+                                         (values <= upper)]
     summaries = {}
 
     with plt.rc_context(PLOT_STYLE):
@@ -257,23 +265,28 @@ def plot_fit_histograms(
         for index, param in enumerate(params, start=1):
             ax = axes[index]
             values = values_by_param[param]
-            limits = (0., 1.) if param == "a" else x_limits
+            limits = x_limits
+            if param == "a":
+                lower = 1e-3
+                if values.size:
+                    lower = 10 ** (np.floor(np.log10(values.min())) - 1)
+                limits = (lower, 1.)
             summary = {"median": None, "spread": None, "spread_kind": spread_kind,
                        "n": len(values), "total": len(rows)}
             summaries[param] = summary
             count = f"N={len(values)}"
             if len(values) < len(rows):
                 count += f" (of total {len(rows)})"
-            ax.set(title=param, xlabel=param, ylabel="Fits",
-                   xscale="linear" if param == "a" else "log", xlim=limits)
+            ax.set(title=param, xlabel=param, ylabel="Fits", xscale="log",
+                   xlim=limits)
             if param == "a":
-                ax.axvline(BIFURCATION_A, color="C3", linestyle=":")
+                ax.axvline(BIFURCATION_A, color="C2", linestyle="--",
+                           label=f"Bifurcation limit: {BIFURCATION_A:.2f}")
             if not values.size:
                 ax.plot([], [], color="none", label=count)
                 ax.legend(fontsize=10)
                 continue
-            edges = (np.linspace(*limits, 31) if param == "a"
-                     else np.geomspace(*limits, 31))
+            edges = np.geomspace(*limits, 31)
             counts, _ = np.histogram(values, bins=edges)
             ax.stairs(counts, edges, color="C0", linewidth=2)
             median = float(np.median(values))
@@ -299,18 +312,21 @@ def plot_fit_panels(
     ncols: int | None = None, panel_size: tuple | None = None,
     title: str | None = None, batchlen: int | None = BATCH_SIZE,
     normalize: bool = True, skewed_normalized: bool = True,
+    at_bias: bool = False,
 ) -> None:
     """Overlay measured points and fitted curves, one resonator per panel.
 
     Select names and iterations with a scalar or list. batchlen=None draws
-    one figure. Magnitude uses drive-referenced dB, or received dBm with
+    one figure. at_bias selects each resonator's nearest measured step to its
+    acquisition catalog bias amplitude; other filters still apply.
+    Magnitude uses drive-referenced dB, or received dBm with
     normalize=False. Circle fits always use counts, ignoring normalize.
     skewed_normalized supplies the convention for fits without metadata;
     stored normalization metadata takes precedence.
     """
     if model not in ("skewed", "nonlinear", "circle"):
         raise ValueError("model must be 'skewed', 'nonlinear' or 'circle'")
-    records = _collect(ms_module_output, names, iterations, direction)
+    records = _collect(ms_module_output, names, iterations, direction, at_bias)
     dac_scale = ms_module_output.get("dac_scale_dbm")
     if model != "circle" and normalize:
         if dac_scale is None or not np.isfinite(dac_scale):

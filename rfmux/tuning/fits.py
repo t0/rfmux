@@ -97,6 +97,7 @@ def fit_sweeps(
     *,
     models: Sequence[str] = MODELS,
     sections: Iterable[Mapping] | None = None,
+    at_bias: bool = False,
     names=None,
     iterations=None,
     directions=None,
@@ -128,6 +129,8 @@ def fit_sweeps(
             entries themselves, not copies. Duplicates are fitted once, in
             measurement order. Other filters narrow this selection further.
             Use :func:`select_sweeps_at_amplitude` to select by amplitude.
+        at_bias: fit only the step nearest each resonator's bias amplitude in
+            the acquisition catalog. Other filters narrow this selection.
         names: one resonator name, a sequence or set, or None for all.
         iterations: one amplitude-step index, a sequence or set, or None for all.
         directions: one direction, a sequence or set, or None for all.
@@ -158,6 +161,17 @@ def fit_sweeps(
         iterations=iterations,
         directions=directions,
     )
+    if at_bias:
+        matched = {
+            name: _iteration_matching_amplitude(ms_module_output, name, None)
+            for name in {section["name"] for section in sections}
+        }
+        sections = [
+            section for section in sections
+            if section["iteration"] == matched[section["name"]]
+        ]
+        if not sections:
+            raise ValueError("Nothing to fit at the matched bias amplitudes.")
     _fit_sections(
         sections,
         models=models,

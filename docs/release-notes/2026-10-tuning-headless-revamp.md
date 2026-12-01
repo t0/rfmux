@@ -114,19 +114,19 @@ sections and models. Each skewed fit records `normalized`, indicating whether
 its magnitude is relative to the last IQ point or in counts. The plotters read
 this metadata, assuming normalized fits when the field is absent.
 
-Select sweeps first to fit each resonator at its nearest recorded bias amplitude:
+Fit each resonator at its nearest recorded bias amplitude:
 
 ```python
-from rfmux.tuning import select_sweeps_at_amplitude
-
 block = sweeps[crs.module[1].index()]
-sections = select_sweeps_at_amplitude(block)
-fit_sweeps(block, sections=sections, models=("skewed", "nonlinear"))
+fit_sweeps(block, at_bias=True, models=("skewed", "nonlinear"))
+import example_plotting_fits as fitplots
+fitplots.plot_fit_panels(block, model="skewed", at_bias=True)
 ```
 
-Pass `amplitude=` to the selector for a common target in DAC units. Without
-it, selection uses the acquisition catalog in `call_params`, not the new
-catalog in `bias_report`. Matching chooses the nearest measured amplitude,
+For a common target in DAC units, use `select_sweeps_at_amplitude(block,
+amplitude=...)` and pass its entries as `sections=`. Bias matching uses the
+acquisition catalog in `call_params`, not the new catalog in `bias_report`.
+Matching chooses the nearest measured amplitude,
 with the first acquired step winning ties and no maximum matching distance.
 `sections=` also accepts entries returned by `find_iteration_matching_amplitude`
 or collected directly from the measurement. Entries must belong to that

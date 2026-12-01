@@ -568,6 +568,23 @@ def test_fitting_at_the_bias_amplitude_picks_one_iteration_per_resonator():
     }
 
 
+def test_at_bias_fits_each_resonators_matched_step_in_both_directions():
+    sweeps = a_schedule()
+    fit_sweeps(sweeps, at_bias=True, models=("circle",))
+    assert fitted_coordinates(sweeps) == {
+        (step, direction, name, "circle")
+        for name, step in (("R0001", 1), ("R0002", 2))
+        for direction in ("upward", "downward")
+    }
+
+
+def test_at_bias_respects_other_fit_filters():
+    sweeps = a_schedule()
+    fit_sweeps(sweeps, at_bias=True, models=("circle",),
+               names="R0001", directions="downward")
+    assert fitted_coordinates(sweeps) == {(1, "downward", "R0001", "circle")}
+
+
 def test_an_explicit_amplitude_overrides_the_catalogs_bias_amplitudes():
     sweeps = a_schedule(directions=("upward",))
     selected = select_sweeps_at_amplitude(sweeps, amplitude=1e-3)

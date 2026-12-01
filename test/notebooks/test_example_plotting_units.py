@@ -892,6 +892,34 @@ def test_circle_fit_stays_in_counts_without_dac_scale(plotters):
     assert panel.get_ylabel() == "Q [counts]"
 
 
+def test_fit_panels_at_bias_selects_a_different_step_per_resonator(plotters):
+    block = measurement()
+    catalog = ResonatorCatalog([
+        Resonator(name, channel, BiasPoint(600e6, amplitude))
+        for name, channel, amplitude in (("R1", 1, 0.01), ("R2", 2, 0.1))
+    ], module=1)
+    block["call_params"] = {"catalog": catalog.to_dict()}
+    for step in block["results"]:
+        sweeps = block["results"][step]["upward"]
+        sweeps["R2"] = dict(sweeps["R1"])
+        for sweep in sweeps.values():
+            sweep["fits"] = {"circle": dict(center=0j, radius=1.,
+                                             failed_because=None)}
+    del block["results"][0]["upward"]["R2"]["fits"]
+    del block["results"][1]["upward"]["R1"]["fits"]
+
+    plotters.fits.plot_fit_panels(block, model="circle", at_bias=True,
+                                  batchlen=None)
+    panels = plt.gcf().axes
+    assert len(panels) == 2
+    for panel, name, step in zip(panels, ("R1", "R2"), (0, 1)):
+        assert len(panel.lines) == 3
+        np.testing.assert_allclose(
+            panel.lines[0].get_xdata(),
+            block["results"][step]["upward"][name]["iq_counts"].real,
+        )
+
+
 def test_fit_plot_batches_use_filename(plotters):
     block = fitted_measurement()
     for step in block["results"]:
@@ -1049,9 +1077,30 @@ def test_nonlinear_fit_histograms_include_a_and_available_quality_factors(plotte
     assert summaries["Qc"]["n"] == summaries["Qi"]["n"] == 2
     assert summaries["a"]["median"] == 0.4
     assert summaries["a"]["n"] == 3
-    assert panels[-1].get_xlim() == (0., 1.)
-    assert panels[-1].get_xscale() == "linear"
+    assert panels[-1].get_xlim() == (0.01, 1.)
+    assert panels[-1].get_xscale() == "log"
     assert panels[-1].lines[0].get_xdata()[0] == BIFURCATION_A
+    assert panels[-1].lines[0].get_linestyle() == "--"
+    assert panels[-1].lines[0].get_color() == "C2"
+    assert "Bifurcation limit" in panels[-1].get_legend().get_texts()[0].get_text()
+
+
+def test_nonlinear_a_histogram_shows_small_values_and_counts_zero(plotters):
+    block = measurement()
+    rows = block["results"][0]["upward"]
+    for name, a in (("R1", 0.), ("R2", 1e-5), ("R3", 1e-3)):
+        rows[name] = dict(rows["R1"])
+        rows[name]["fits"] = {"nonlinear": dict(
+            params=dict(fr=600e6, Qr=10000., a=a), failed_because=None,
+        )}
+
+    summaries = plotters.fits.plot_fit_histograms(block, model="nonlinear")
+    panel = next(ax for ax in plt.gcf().axes if ax.get_title() == "a")
+    assert panel.get_xlim() == (1e-6, 1.)
+    assert sum(panel.patches[0].get_data().values) == 2
+    assert summaries["a"]["n"] == 2
+    assert summaries["a"]["total"] == 3
+    assert "N=2 (of total 3)" in panel.get_legend().get_texts()[1].get_text()
 
 
 @pytest.mark.parametrize("function", ["plot_magnitude_panels", "plot_iq_panels"])

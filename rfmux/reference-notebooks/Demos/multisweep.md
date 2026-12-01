@@ -790,12 +790,11 @@ made with `fit_sweeps(normalize=False)`, the plotter reads its `normalized`
 metadata. For older fits without metadata, pass `skewed_normalized=False`
 explicitly.
 
-For each resonator's nearest recorded bias amplitude, use
-`sections = select_sweeps_at_amplitude(ms_module_output)` and then
-`fit_sweeps(ms_module_output, sections=sections)`. Import the selector from
-`rfmux.tuning`. It returns the original entries without fitting them and uses
-the acquisition catalog's bias amplitudes; pass `amplitude=` to select a
-common target instead. Other fit filters further narrow those entries.
+For each resonator's nearest recorded bias amplitude, pass `at_bias=True` to
+both `fit_sweeps` and `plot_fit_panels`. Both use the acquisition catalog's
+bias amplitudes and match each resonator independently. Other filters narrow
+the selection. Use `select_sweeps_at_amplitude(ms_module_output, amplitude=...)`
+when selecting a common target in DAC units instead.
 
 The fit plotter uses the saved filename as the figure title (`title=` overrides
 it), or "Unsaved multisweep" if there is no saved path.
@@ -805,9 +804,11 @@ from rfmux.tuning import fit_sweeps
 import example_plotting_fits as fitplots
 
 shown_names = list(sweep_sections)[:4]
-fit_sweeps(ms_module_output, models=("skewed",), names=shown_names)
+fit_sweeps(ms_module_output, models=("skewed",), names=shown_names,
+           at_bias=True)
 fitplots.plot_fit_panels(
-    ms_module_output, model="skewed", names=shown_names, batchlen=None,
+    ms_module_output, model="skewed", names=shown_names, at_bias=True,
+    batchlen=None,
 )
 ```
 

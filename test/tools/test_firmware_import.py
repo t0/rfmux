@@ -1,5 +1,6 @@
 """rfmux firmware runs where Python has no POSIX terminal modules
-(Windows): only the interactive repl and discover use them."""
+(Windows): only the interactive repl and discover use them, and
+discover's curses comes from windows-curses there."""
 
 import importlib.util
 import sys

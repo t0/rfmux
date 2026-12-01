@@ -55,6 +55,7 @@ dependencies = [
   "sqlalchemy",
   "tqdm",
   "tuber-client[async]>=0.18.8",
+  "windows-curses; sys_platform == 'win32'",  # rfmux firmware discover
   "xmodem",
   # Intel Threading Building Blocks for numba parallel execution.
   # On macOS, you need libomp instead

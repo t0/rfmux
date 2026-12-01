@@ -62,6 +62,18 @@ rfmux uses Source-Specific Multicast (SSM) for data streaming:
 
 SSM allows multiple CRS boards on the same network without interference.
 
+On Linux, a receiver gets a stream only on the interface it joins on: the one
+the route to the board's hostname uses or, for `parser`, the one given with
+`-i` or `--interface-ip`. On a host whose stream arrives on another interface
+than that route's (a separate data network), give `parser` the interface the
+stream arrives on.
+
+The 100 GbE CIC1 stream (`set_cic1_streamer` on the board) is readout data at
+decimation stage 0, from the board's 100 GbE address on its own group and
+port: group 239.192.0.4, port 9878. Its frames are 8282 bytes, so the 100 GbE
+interface and switch need jumbo frames (an MTU of at least 8268). Receive it
+on that interface: `parser -i IFACE --cic1`.
+
 ## MTU (Maximum Transmission Unit)
 
 **Important:** Mismatched MTU settings can cause packet loss or connectivity issues.
@@ -138,8 +150,8 @@ High drop rates indicate:
 ## Firewall Configuration
 
 Ensure your firewall allows:
-- **UDP multicast** on group 239.192.0.2
-- **Ports 9876 and 9877** for incoming data
+- **UDP multicast** on group 239.192.0.2 (and 239.192.0.4 for the CIC1 stream)
+- **Ports 9876 and 9877** for incoming data (and 9878 for the CIC1 stream)
 - **IGMP** for multicast group management
 
 ### Linux (ufw)
@@ -193,6 +205,8 @@ If mDNS doesn't work, specify the IP address directly in your hardware map YAML:
 2. Verify multicast routing: `ip route` should show multicast routes
 3. Check interface is multicast-capable: `ip link show`
 4. Verify CRS is streaming: check board status LEDs
+5. On a host with several interfaces, check the receiver joins on the one the
+   stream arrives on (see [Multicast Configuration](#multicast-configuration))
 
 ### Intermittent packet loss
 

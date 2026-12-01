@@ -202,6 +202,8 @@ path = session_mgr.get_export_path("category", "label", ".pkl")
 ### Streaming
 - Slow stream: ~38 kHz at dec=0, halving per stage, port 9876, `ReadoutPacket`
 - PFB stream: ~2.44 MHz, port 9877, `PFBPacket`
+- CIC1 stream (100 GbE): the slow stream at dec=0, group 239.192.0.4, port 9878, `ReadoutPacket`, from the board's eth1 (so not source-filtered by hostname: `parser -i IFACE --cic1`)
+- `get_multicast_socket()` receives only the group it joins (Linux `IP_MULTICAST_ALL` off): the 100 GbE channel stream shares port 9876
 - The C++ receiver hands Periscope and the PFB source one demuxed array per queue read (`pop_readout_batch`, `pop_pfb_batch`); the per-packet conversions remain the reference
 - `get_multicast_socket()` uses `SO_REUSEPORT`, so several listeners can share the port
 - Mock slow stream is generated a ~50 ms block of frames at a time (one

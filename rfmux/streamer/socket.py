@@ -5,6 +5,7 @@ Provides cross-platform multicast socket configuration.
 """
 
 import socket
+import struct
 import sys
 import warnings
 
@@ -116,15 +117,22 @@ def _set_socket_buffer_size(sock, desired_size=16777216):
 	return actual_size
 
 
-def get_multicast_socket(crs_hostname, port=None, interface=None, buffer_size=None):
+# <linux/in.h>; Python's socket module doesn't name it
+_IP_MULTICAST_ALL = 49
+
+
+def get_multicast_socket(crs_hostname, port=None, interface=None, buffer_size=None, group=None):
 	"""
 	Create and configure a multicast socket for receiving CRS packets.
 
 	Args:
-		crs_hostname (str): The hostname or IP address of the CRS device
-		port (int, optional): Port number. If None, uses STREAMER_PORT from constants
+		crs_hostname (str): The hostname or IP address of the CRS device;
+			if given and not loopback, only its packets are received
+			(source-specific)
+		port (int, optional): Port number. If None, uses STREAMER_PORT
 		interface (str, optional): Local interface IP address. If None, auto-detects from hostname
 		buffer_size (int, optional): Socket receive buffer size in bytes. If None, uses default (16MB)
+		group (str, optional): Multicast group. If None, uses MULTICAST_GROUP
 
 	Returns:
 		socket.socket: Configured multicast socket
@@ -133,64 +141,26 @@ def get_multicast_socket(crs_hostname, port=None, interface=None, buffer_size=No
 	from . import STREAMER_PORT, MULTICAST_GROUP
 	from ._receiver import ip_mreq_source
 
-	if port is None:
-		port = STREAMER_PORT
+	port = STREAMER_PORT if port is None else port
+	group = MULTICAST_GROUP if group is None else group
 
-	# Extract just the hostname part for source address resolution
-	hostname_only = None
-	if crs_hostname:
-		if ':' in crs_hostname:
-			hostname_only = crs_hostname.split(':')[0]
-		else:
-			hostname_only = crs_hostname
-
-	# Check if this is a localhost connection (MockCRS uses multicast)
-	if hostname_only and hostname_only in ["127.0.0.1", "localhost", "::1"]:
-		# Create a multicast socket for MockCRS (using multicast on loopback)
-		sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-		sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-
-		# For multicast on Linux, we may need SO_REUSEPORT as well
-		try:
-			sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-		except AttributeError:
-			pass  # SO_REUSEPORT not available on all platforms
-
-		# Bind to all interfaces on the streamer port (needed for multicast)
-		sock.bind(("", port))
-
-		# Set receive buffer size with platform-aware handling
-		if buffer_size:
-			_set_socket_buffer_size(sock, buffer_size)
-		else:
-			_set_socket_buffer_size(sock)
-
-		# Enable multicast loopback to receive our own packets
-		sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
-
-		# Set the multicast interface to loopback for receiving
-		sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("127.0.0.1"))
-
-		# Join the multicast group specifically on loopback interface
-		import struct
-		mreq_lo = struct.pack("4s4s", socket.inet_aton(MULTICAST_GROUP), socket.inet_aton("127.0.0.1"))
-		sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq_lo)
-
-		return sock
-
-	# Original multicast socket code for real hardware
-	multicast_interface_ip = interface if interface else get_local_ip(crs_hostname)
+	hostname_only = crs_hostname.split(':')[0] if crs_hostname else None
+	# A MockCRS multicasts on loopback
+	loopback = hostname_only in ("127.0.0.1", "localhost", "::1")
+	interface_ip = "127.0.0.1" if loopback else (interface or get_local_ip(crs_hostname))
 
 	sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-
-	# Configure the socket for multicast reception
 	sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-
 	try:
-		# Will only work Linux > 3.9 and Mac > 10.6
+		# Linux 3.9 and macOS 10.7 on; Windows has no SO_REUSEPORT
 		sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-	except:
+	except (AttributeError, OSError):
 		pass
+	if sys.platform == "linux":
+		# Only the group joined here: otherwise Linux delivers every group
+		# any socket on this host joined on this port (the 100 GbE channel
+		# stream shares 9876 with the readout stream)
+		sock.setsockopt(socket.IPPROTO_IP, _IP_MULTICAST_ALL, 0)
 
 	# Bind the socket to all interfaces on the specified port
 	sock.bind(("", port))
@@ -201,26 +171,22 @@ def get_multicast_socket(crs_hostname, port=None, interface=None, buffer_size=No
 	else:
 		_set_socket_buffer_size(sock)
 
-	# Set the interface to receive multicast packets
-	sock.setsockopt(
-		socket.IPPROTO_IP,
-		socket.IP_MULTICAST_IF,
-		socket.inet_aton(multicast_interface_ip),
-	)
+	if loopback:
+		# Receive packets sent from this host
+		sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+	sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface_ip))
 
-	# Join the multicast group on the specified interface
-	if hostname_only:
+	if hostname_only and not loopback:
 		# Source-specific multicast (SSM) - only receive from this source
 		mreq = ip_mreq_source(
-			multiaddr=MULTICAST_GROUP,
+			multiaddr=group,
 			sourceaddr=socket.gethostbyname(hostname_only),
-			interface=multicast_interface_ip
+			interface=interface_ip
 		)
 		sock.setsockopt(socket.IPPROTO_IP, ip_mreq_source.IP_ADD_SOURCE_MEMBERSHIP, mreq.to_bytes())
 	else:
 		# Regular multicast - receive from all sources
-		import struct
-		mreq = struct.pack("4s4s", socket.inet_aton(MULTICAST_GROUP), socket.inet_aton(multicast_interface_ip))
+		mreq = struct.pack("4s4s", socket.inet_aton(group), socket.inet_aton(interface_ip))
 		sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
 
 	return sock

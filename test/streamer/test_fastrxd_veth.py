@@ -64,6 +64,14 @@ def wire_packet(seq: int, *, module: int = 1, version: int = 0, tag: int = 0,
     return bytes(pkt)
 
 
+def wire_packet_all_pipes(seq: int) -> bytes:
+    """One K=8 packet's UDP payload, each pipe's samples its own pattern.
+    At 4224 bytes on the wire it outgrows a 4 KiB UMEM frame, and the last
+    pipe's block straddles the split."""
+    rec = record(8 * SPP, seq, iq={p + 1: pattern(8 * seq + p) for p in range(8)})
+    return rec[:86 + 8 * SPP * 2 * 2]
+
+
 # --------------------------------------------------------------------------
 # The runtime, as test_fastrxd_veth left it
 # --------------------------------------------------------------------------
@@ -191,9 +199,9 @@ def streaming(runtime):
         sock.close()
 
 
-def capture(runtime, n, *, module=1, timeout=10.0):
+def capture(runtime, n, *, channels=SPP, module=1, timeout=10.0):
     with fastrx.PacketCapture(socket=runtime.socket_path) as c:
-        d = c.capture(n, SPP, module, timeout)
+        d = c.capture(n, channels, module, timeout)
         # Frame accounting between daemon and client: a frame released
         # twice, or one left referenced, is a bug whichever test it
         # happens in.
@@ -311,3 +319,26 @@ class TestVersion0OnePipeline:
         assert d["complete"], runtime.tail()
         assert d["restarts"] == 0
         assert d["seq"][0] >= 5000
+
+
+@pytest.mark.veth_fastrxd
+class TestVersion0AllPipelines:
+    """Version-0 packets carrying every pipeline (K=8), each spanning two
+    UMEM frames."""
+
+    def test_a_packet_split_across_frames_arrives_whole(self, runtime, streaming):
+        n = 64
+        with streaming(wire_packet_all_pipes):
+            d = capture(runtime, n, channels=8 * SPP)
+
+        assert d["complete"], runtime.tail()
+        assert d["dropouts"] == 0
+        assert d["pipe_snapshot"] == 0xFF
+        seq = d["seq"]
+        assert np.array_equal(seq, np.arange(seq[0], seq[0] + n, dtype=np.uint32))
+        for row, s in enumerate(seq):
+            for p in range(8):
+                want = pattern(8 * int(s) + p)
+                block = slice(p * SPP, (p + 1) * SPP)
+                assert np.array_equal(d["i"][row, block], want[:, 0]), f"I of seq {s} pipe {p}"
+                assert np.array_equal(d["q"][row, block], want[:, 1]), f"Q of seq {s} pipe {p}"

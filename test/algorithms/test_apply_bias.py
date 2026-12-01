@@ -14,6 +14,8 @@ import math
 import warnings
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -363,3 +365,50 @@ async def test_an_empty_catalog_raises(crs_mock):
 
     with pytest.raises(ValueError, match="empty"):
         await crs.apply_bias(ResonatorCatalog([], module=MODULE))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("version", ["1.7.1", "r1.8.0", "1.10.0", "2.0.0"])
+@pytest.mark.parametrize("initial_nco", [1e9, 3e9])
+async def test_wide_bias_uses_firmware_bandwidth(version, initial_nco):
+    from rfmux.algorithms.operation.apply_bias import apply_bias
+
+    # The context batches synchronous setters and is awaited to send them.
+    ctx = AsyncMock()
+    ctx.__aenter__.return_value = ctx
+    ctx.set_frequency = Mock()
+    ctx.set_amplitude = Mock()
+    crs = SimpleNamespace(
+        get_firmware_release=AsyncMock(return_value={"version": version}),
+        get_nco_frequency=AsyncMock(side_effect=[
+            on_grid(initial_nco), on_grid(CENTRE_HZ)]),
+        set_nco_frequency=AsyncMock(),
+        get_dac_scale=AsyncMock(return_value=None),
+        tuber_context=lambda: ctx,
+    )
+    catalog = a_catalog(-900e6, 900e6)
+    await apply_bias.__wrapped__(crs, catalog, save=False)
+    if initial_nco == CENTRE_HZ:
+        crs.set_nco_frequency.assert_not_called()
+    else:
+        crs.set_nco_frequency.assert_awaited_once_with(
+            on_grid(CENTRE_HZ), module=MODULE)
+    for r in catalog:
+        ctx.set_frequency.assert_any_call(
+            r.bias.frequency_hz - on_grid(CENTRE_HZ),
+            channel=r.channel, module=MODULE)
+        ctx.set_amplitude.assert_any_call(
+            r.bias.amplitude, channel=r.channel, module=MODULE)
+
+
+@pytest.mark.asyncio
+async def test_new_firmware_rejects_outside_usable_band(crs_mock, monkeypatch):
+    await crs_mock.resolve()
+    monkeypatch.setattr(crs_mock, "get_firmware_release",
+                        AsyncMock(return_value={"version": "1.7.1"}))
+    await crs_mock.set_nco_frequency(SETTLED_NCO_HZ, module=MODULE)
+    catalog = a_catalog(0, 2.1e9)
+    with pytest.raises(ValueError, match="one NCO reaches 2000 MHz"):
+        await crs_mock.apply_bias(catalog, save=False)
+    assert await crs_mock.get_nco_frequency(module=MODULE) == SETTLED_NCO_HZ
+    await assert_nothing_applied(crs_mock, catalog)

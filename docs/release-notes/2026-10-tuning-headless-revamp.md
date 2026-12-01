@@ -279,6 +279,13 @@ dQ/df, the sweep it was read from with that sweep's fits, and any concern
 about the choice (`flagged_kind`, `flagged_because`). The ADC phase is not
 optimized.
 
+`apply_bias` tests a temporary firmware-version workaround until the board
+can report its bandwidth. It queries the firmware release before placing tones. Stable releases
+newer than r1.7.0 use a 2 GHz usable band (±1 GHz from the NCO); r1.7.0,
+older, unknown and prerelease versions keep 500 MHz. Pass
+`allow_nco_reset=False` to require the current NCO to reach every bias point.
+Multisweep region planning and network-analysis span defaults still use 500 MHz.
+
 `apply_bias` saves the applied catalog as `bias_catalog_<date>_<time>.pkl`,
 with the NCO and DAC scale setting read back from the board. Read it with
 `rfmux.tuning.load_bias_catalog(path)`.

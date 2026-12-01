@@ -16,18 +16,18 @@ from ...core.resonators import ResonatorCatalog, on_grid
 from ...core.schema import CRS
 from ...core.session_folder import register_export
 from ...core.transferfunctions import (
-    ALLOWED_NCO_BANDWIDTH_HZ,
     BALUN_LOSS_DB,
     BASE_FREQUENCY,
     FREQ_QUANTUM,
     convert_dbm_to_amplitude,
 )
 from ...tuning import store
+from ..bandwidth import allowed_nco_bandwidth_hz
 
 
-def _unreachable(nco_hz: float, resonators: list) -> list:
+def _unreachable(nco_hz: float, resonators: list, bandwidth_hz: float) -> list:
     """Return resonators outside the allowed bandwidth around this NCO."""
-    reach = ALLOWED_NCO_BANDWIDTH_HZ / 2
+    reach = bandwidth_hz / 2
     return [r for r in resonators if abs(r.bias.frequency_hz - nco_hz) > reach]
 
 
@@ -36,13 +36,13 @@ def _aligned(nco_hz: float) -> bool:
     return abs(nco_hz - on_grid(nco_hz)) < FREQ_QUANTUM
 
 
-def _describe_problem(nco_hz: float, unreachable: list) -> str:
+def _describe_problem(nco_hz: float, unreachable: list, bandwidth_hz: float) -> str:
     """Describe tones outside the NCO bandwidth or an NCO off the tone grid."""
     if unreachable:
         worst = max(unreachable, key=lambda r: abs(r.bias.frequency_hz - nco_hz))
         return (
             f"{len(unreachable)} of the catalog's tones are outside the "
-            f"{ALLOWED_NCO_BANDWIDTH_HZ / 1e6:.0f} MHz it reaches — {worst.name} "
+            f"{bandwidth_hz / 1e6:.0f} MHz it reaches — {worst.name} "
             f"at {worst.bias.frequency_hz / 1e6:.6f} MHz is "
             f"{(worst.bias.frequency_hz - nco_hz) / 1e6:+.3f} MHz away"
         )
@@ -116,7 +116,8 @@ async def apply_bias(
 
     Other channels are not cleared, and IQ rotation is not applied. To clear
     all existing tones first, call ``crs.clear_channels(module=...)``.
-    The catalog is read without modification.
+    The catalog is read without modification. Stable firmware newer than
+    r1.7.0 allows 2 GHz around the NCO; other versions allow 500 MHz.
 
     A bias point carrying the power it was measured at keeps that power: if
     the module's DAC scale has changed since, its amplitude is recomputed for
@@ -141,8 +142,8 @@ async def apply_bias(
 
     Raises:
         ValueError: the catalog is empty, spans more than
-            ``ALLOWED_NCO_BANDWIDTH_HZ``, needs a forbidden NCO reset, or holds
-            a power above the DAC scale's full scale. No settings have been
+            the firmware-dependent usable bandwidth, needs a forbidden NCO
+            reset, or holds a power above the DAC scale's full scale. No settings have been
             programmed in these cases.
         RuntimeError: the NCO readback remains unreachable or off-grid after
             a reset. The NCO has moved, but no tones have been applied.
@@ -169,19 +170,20 @@ async def apply_bias(
     highest = max(resonators, key=lambda r: r.bias.frequency_hz)
     span_hz = highest.bias.frequency_hz - lowest.bias.frequency_hz
 
-    if span_hz > ALLOWED_NCO_BANDWIDTH_HZ:
+    bandwidth_hz = await allowed_nco_bandwidth_hz(crs)
+    if span_hz > bandwidth_hz:
         raise ValueError(
             f"The catalog's bias frequencies span {span_hz / 1e6:.1f} MHz, from "
             f"{lowest.name} at {lowest.bias.frequency_hz / 1e6:.6f} MHz to "
             f"{highest.name} at {highest.bias.frequency_hz / 1e6:.6f} MHz, and "
-            f"one NCO reaches {ALLOWED_NCO_BANDWIDTH_HZ / 1e6:.0f} MHz. Module "
+            f"one NCO reaches {bandwidth_hz / 1e6:.0f} MHz. Module "
             f"{module} uses one NCO frequency at a time, so no NCO setting supports "
             f"all of these tones simultaneously. Build a catalog whose bias "
             f"frequencies fit inside one band and apply that."
         )
 
     nco_hz = float(await crs.get_nco_frequency(module=module))
-    unreachable = _unreachable(nco_hz, resonators)
+    unreachable = _unreachable(nco_hz, resonators, bandwidth_hz)
 
     if unreachable or not _aligned(nco_hz):
         # The midpoint of the catalog, on the grid. Centring leaves the most
@@ -191,7 +193,8 @@ async def apply_bias(
         if not allow_nco_reset:
             raise ValueError(
                 f"Module {module}'s NCO is at {nco_hz / 1e6:.6f} MHz and "
-                f"{_describe_problem(nco_hz, unreachable)}. allow_nco_reset=False "
+                f"{_describe_problem(nco_hz, unreachable, bandwidth_hz)}. "
+                f"allow_nco_reset=False "
                 f"forbids moving it, so no tones were applied. Either call again "
                 f"with allow_nco_reset=True, or set the NCO yourself: "
                 f"await crs.set_nco_frequency({wanted_hz!r}, module={module})."
@@ -201,12 +204,13 @@ async def apply_bias(
         # Use the measured NCO frequency to calculate tone offsets.
         nco_hz = float(await crs.get_nco_frequency(module=module))
 
-        unreachable = _unreachable(nco_hz, resonators)
+        unreachable = _unreachable(nco_hz, resonators, bandwidth_hz)
         if unreachable or not _aligned(nco_hz):
             raise RuntimeError(
                 f"Module {module}'s NCO was set to {wanted_hz / 1e6:.6f} MHz and "
                 f"read back as {nco_hz / 1e6:.6f} MHz, and "
-                f"{_describe_problem(nco_hz, unreachable)}. The NCO has moved; "
+                f"{_describe_problem(nco_hz, unreachable, bandwidth_hz)}. "
+                f"The NCO has moved; "
                 f"no tones were applied."
             )
 

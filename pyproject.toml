@@ -30,6 +30,8 @@ dependencies = [
   # test/periscope/test_embedded_console.py).
   "ipykernel<7",
   "ipython",
+  "pexpect; sys_platform == 'linux'",  # rfmux commission
+  "pyserial; sys_platform == 'linux'",  # rfmux commission
   "jupyterlab",
   # Ships jupyterlab_jupytext, which lets JupyterLab open the .md reference
   # notebooks (rfmux/reference-notebooks/) as real notebooks. Without it they

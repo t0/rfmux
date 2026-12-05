@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/t0/rfmux/compare/v1.8.0...v1.9.0) (2026-12-04)
+
+
+### Features
+
+* **commission:** commission a new CRS board from rfmux ([ca5d6b3](https://github.com/t0/rfmux/commit/ca5d6b3a2a6ae6cefe22b778ce9ffc0ed9812b8b))
+
 ## [1.8.0](https://github.com/t0/rfmux/compare/v1.7.0...v1.8.0) (2026-12-01)
 
 

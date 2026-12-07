@@ -28,7 +28,7 @@ class AnalysisSettingsPanel(QtWidgets.QWidget):
         self.layout().addWidget(buttons)
 
     def get_parameters(self) -> dict:
-        """Settings accepted by Apply, ready for the next run."""
+        """Return settings accepted with Apply for the next analysis run."""
         return dict(self._applied)
 
     def _apply(self) -> None:

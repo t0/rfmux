@@ -1703,17 +1703,12 @@ class MockResonatorModel:
                 module, num_samples, sample_rate, start_time, pulse_time)
 
     def _calculate_module_response_coupled(self, module, num_samples=1, sample_rate=None, start_time=0, pulse_time=None):
-        """
-        Calculate coupled response for all channels in a module using vectorized operations.
-        
-        This implements realistic channel coupling where all channels
-        contribute to a composite signal that each channel then observes
-        through its own demodulation.
-        
-        Each channel evaluation gets proper pulse handling and fresh noise through
-        s21_lc_response, maintaining physics accuracy while keeping the vectorized
-        convergence optimization for performance.
-        
+        """Calculate coupled response for all channels in a module using vectorized operations.
+
+        Responses from all channels are combined and demodulated separately
+        for each channel. Pulses and noise are evaluated through
+        ``s21_lc_response``; resonator convergence uses vectorized operations.
+
         Parameters
         ----------
         module : int

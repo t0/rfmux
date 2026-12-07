@@ -19,13 +19,10 @@ BIAS_AMPLITUDE = "bias"
 
 
 class FitSettingsPanel(AnalysisSettingsPanel):
-    """The fitters' settings, remembered between fits.
+    """Settings for the next fit, retained between runs.
 
-    :meth:`get_parameters` returns ``{"models": (...), "amplitude_choice": ...}``
-    — the models as :func:`~rfmux.tuning.fits.fit_sweeps` takes them, and the
-    amplitude choice as :class:`~rfmux.tools.periscope.tasks.RunFitsTask` does.
-    Nothing here changes what is on screen: it is all what the next fit is
-    asked for.
+    ``get_parameters`` returns ``models`` for ``fit_sweeps`` and
+    ``amplitude_choice`` for ``RunFitsTask``. Display selections are separate.
     """
 
     def __init__(self, parent=None):
@@ -43,7 +40,7 @@ class FitSettingsPanel(AnalysisSettingsPanel):
     # ── what the fitters are asked for ───────────────────────────────────────
 
     def _read_parameters(self) -> dict:
-        """The settings, as the boxes have them."""
+        """Return fit settings from the controls."""
         return {
             "models": tuple(name for name, box in self._model_checks.items()
                             if box.isChecked()),
@@ -51,7 +48,7 @@ class FitSettingsPanel(AnalysisSettingsPanel):
         }
 
     def set_parameters(self, parameters: dict) -> None:
-        """Fill the boxes in. Anything absent keeps what it has."""
+        """Update supplied settings, leaving unspecified controls unchanged."""
         models = parameters.get("models")
         if models is not None:
             for name, box in self._model_checks.items():
@@ -64,12 +61,7 @@ class FitSettingsPanel(AnalysisSettingsPanel):
     # ── the amplitudes on offer ──────────────────────────────────────────────
 
     def set_amplitude_choices(self, choices) -> None:
-        """Offer *choices*, as ``[(label, value), ...]``, keeping the current one.
-
-        The steps of a schedule are the choice, and a schedule is a property of
-        a measurement, so the multisweep panel says what they are: "step 3"
-        means nothing until something has been swept at it.
-        """
+        """Populate the measured amplitude-step choices, retaining the selection."""
         previous = self.amplitude_combo.currentData()
         self.amplitude_combo.blockSignals(True)
         self.amplitude_combo.clear()
@@ -87,7 +79,7 @@ class FitSettingsPanel(AnalysisSettingsPanel):
 
     @staticmethod
     def _select(combo, value) -> None:
-        """Select *value* silently, falling back to the first choice."""
+        """Select the value without emitting signals, or select the first choice."""
         combo.blockSignals(True)
         combo.setCurrentIndex(max(0, combo.findData(value)))
         combo.blockSignals(False)

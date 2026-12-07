@@ -379,8 +379,7 @@ def legend_text_color(dark_mode: bool) -> str:
 
 
 def apply_plot_theme(widget, dark_mode: bool) -> str:
-    """Theme a PlotWidget's background, four axes and title; return the
-    foreground colour."""
+    """Apply plot background, axis, and title colours; return the foreground colour."""
     background, foreground = theme_colors(dark_mode)
     widget.setBackground(background)
     item = widget.getPlotItem()
@@ -393,13 +392,12 @@ def apply_plot_theme(widget, dark_mode: bool) -> str:
 
 
 def amplitude_cmap_position(t: float, dark_mode: bool) -> float:
-    """Where a drive at fraction *t* of the range sits on the amplitude
-    colour map, clear of the background's end of it."""
+    """Map a fractional amplitude-range position to the visible colour-map range."""
     return 0.3 + 0.7 * t if dark_mode else 0.75 * t
 
 
 def sweep_style(direction: str):
-    """The line style a sweep in *direction* is drawn with."""
+    """Return the line style for a sweep direction."""
     return DOWNWARD_SWEEP_STYLE if direction == "downward" else UPWARD_SWEEP_STYLE
 
 
@@ -533,26 +531,22 @@ def mode_title(mode: str) -> str:
 
 
 def iq_unit_mode(unit_mode):
-    """The units an IQ loop is drawn in, for a panel showing *unit_mode*.
+    """Return the IQ-loop units for the selected magnitude units.
 
-    A loop in log power is not a loop, so dBm draws the volts that power was
-    computed from. Counts draw counts.
+    Loops are displayed in counts for counts mode, and volts otherwise,
+    including when magnitudes are displayed in dBm.
     """
     return 'counts' if unit_mode == 'counts' else 'volts'
 
 
 def magnitude_axis_labels(plot_item, unit_mode, normalize, *,
                           frequency_offset=True):
-    """Label a magnitude-against-frequency plot for what it is drawing.
+    """Label magnitude axes for the selected units and normalization.
 
-    Normalized, the quantity is a transmission and not a received power:
-    |S21| against the drive, dimensionless in volts and in dB in dBm. In
-    counts it is counts per unit drive, which is |S21| times a gain nothing
-    here knows -- so the axis says counts, and says what they are over.
-
-    *frequency_offset* labels the bottom axis as the grids draw it, either
-    side of where a sweep was centred. A netanal draws absolute frequency and
-    labels its own.
+    With drive normalization, volts represent dimensionless transmission,
+    dBm mode represents transmission in dB, and counts represent counts per
+    unit DAC amplitude. If ``frequency_offset`` is True, frequency is labelled
+    as an offset from the section centre.
     """
     if normalize:
         if unit_mode == "dbm":
@@ -572,11 +566,7 @@ def magnitude_axis_labels(plot_item, unit_mode, normalize, *,
 
 
 def iq_axis_labels(plot_item, unit_mode, normalize=False):
-    """Label an IQ loop plot for what it is drawing.
-
-    dBm has no loop to draw, so the panel's dBm draws volts here and the axis
-    says volts -- see :func:`iq_unit_mode`.
-    """
+    """Label IQ-loop axes in counts or volts according to the display mode."""
     if normalize:
         i_label, q_label = 'I / drive', 'Q / drive'
         units = 'Counts / drive' if iq_unit_mode(unit_mode) == 'counts' else None
@@ -595,15 +585,11 @@ class UnitConverter:
     @staticmethod
     def can_normalize(unit_mode: str, drive: Optional[float],
                       dac_scale: Optional[float]) -> bool:
-        """Whether a trace driven at *drive* can be stated against its drive.
+        """Return whether the metadata required for drive normalization are available.
 
-        The drive itself is always needed. Saying it in volts or in dBm needs
-        the module's DAC scale as well, because a drive is a fraction of full
-        scale and nothing else says what full scale is worth. Counts do not:
-        the drive is already the divisor.
-
-        Asked before the conversion and before the axis is labelled, so that
-        what a plot says it is showing is what it is showing.
+        A drive amplitude is required in every unit mode. Volts and dBm also
+        require the module's DAC full-scale power. Use the same check for data
+        conversion and axis labels.
         """
         if drive is None or not np.isfinite(drive) or drive <= 0:
             return False
@@ -615,18 +601,12 @@ class UnitConverter:
                           normalize: bool = False,
                           drive: Optional[float] = None,
                           dac_scale: Optional[float] = None) -> np.ndarray:
-        """A measured magnitude in the units asked for, against its drive.
+        """Convert measured magnitude to display units, optionally normalized by drive.
 
-        Normalizing divides the measurement by what drove it — in dBm,
-        subtracts it — so the trace is a transmission rather than a received
-        power, and sweeps taken at different amplitudes land on one axis
-        instead of stacked by drive.
-
-        *drive* is the tone amplitude in normalized DAC units, as a sweep's
-        ``sweep_amplitude`` gives it, and *dac_scale* the module's full scale
-        in dBm. A request to normalize that :meth:`can_normalize` would refuse
-        is ignored, so a caller that asks both questions the same way cannot
-        draw one thing and label another.
+        Normalization divides by the drive amplitude, or subtracts drive power
+        in dBm mode. ``drive`` is a fraction of DAC full scale; ``dac_scale`` is
+        the full-scale output power in dBm. If the metadata required by
+        ``can_normalize`` are missing, normalization is skipped.
         """
         mode_to_use = unit_mode if unit_mode is not None else current_mode
         if mode_to_use == "volts": result = convert_roc_to_volts(amps)
@@ -747,8 +727,7 @@ class AmplitudeUnits(QtCore.QObject):
         self.combo.activated.connect(self._rewrite)
 
     def add(self, edit: QtWidgets.QLineEdit) -> QtWidgets.QLabel:
-        """Return a label that shows the value of *edit* in the other
-        units."""
+        """Return a label showing the field's value in the alternative amplitude units."""
         label = QtWidgets.QLabel()
         self._fields.append((edit, label))
         edit.textChanged.connect(lambda _text: self._echo(edit, label))
@@ -769,8 +748,7 @@ class AmplitudeUnits(QtCore.QObject):
         return float(normalized_amplitude(value, self.units(), self._dac_scale()))
 
     def refresh(self) -> None:
-        """Update all the labels, for example when the DAC scale
-        arrives."""
+        """Update amplitude-conversion labels using the current DAC scale."""
         for edit, label in self._fields:
             self._echo(edit, label)
 
@@ -817,17 +795,17 @@ class AmplitudeUnits(QtCore.QObject):
 
 
 def dac_scale_output_limits() -> tuple[float, float]:
-    """The DAC full scale at the output that a field can show, in dBm.
+    """Return allowed DAC full-scale output powers in dBm for the input field.
 
-    The limits are the range that the board accepts, rounded to two decimals
-    toward the inside, so that the board accepts each value a field shows.
+    Limits are rounded inward to two decimal places so displayed settings
+    remain within the board's accepted range.
     """
     low, high = DAC_SCALE_OUTPUT_RANGE_DBM
     return math.ceil(low * 100) / 100, math.floor(high * 100) / 100
 
 
 def dac_scale_tooltip() -> str:
-    """The tooltip of each field that sets the DAC full scale."""
+    """Return help text for DAC full-scale controls."""
     low, high = dac_scale_output_limits()
     recommended = DAC_SCALE_RECOMMENDED_SETTING_DBM - BALUN_LOSS_DB
     return (
@@ -843,12 +821,11 @@ def dac_scale_tooltip() -> str:
 
 
 class DacScaleField(QtWidgets.QDoubleSpinBox):
-    """The DAC full scale at the output of a module, in dBm.
+    """Editable DAC full-scale output power in dBm.
 
-    The range is the range that the board accepts. Only a value that
-    the user types is a change. A value from the board shows without a change.
-    If the board has a value outside the range, the field shows the nearest
-    limit, and :meth:`output_dbm` gives the value of the board.
+    Only user edits are treated as setting changes. A board value outside
+    the field's range is displayed at the nearest limit, but ``output_dbm``
+    returns the actual board value until edited.
     """
 
     def __init__(self, parent=None):
@@ -865,7 +842,7 @@ class DacScaleField(QtWidgets.QDoubleSpinBox):
         self.valueChanged.connect(self._mark_edited)
 
     def show_board(self, output_dbm) -> None:
-        """Show the value of the board, without a change."""
+        """Display the board value without marking the setting as edited."""
         self._board = output_dbm
         self._quiet = True
         try:
@@ -876,17 +853,15 @@ class DacScaleField(QtWidgets.QDoubleSpinBox):
         self.setEnabled(output_dbm is not None or self.edited)
 
     def output_dbm(self):
-        """Return the value that a measurement will use: the typed value, or
-        the value of the board."""
+        """Return the edited output power, or the recorded board value if unchanged."""
         return self.value() if self.edited else self._board
 
     def board_dbm(self):
-        """Return the value of the board, or None if it is not known."""
+        """Return the recorded board value, or None if unavailable."""
         return self._board
 
     def setting_dbm(self):
-        """Return the value for ``set_dac_scale``, or None if the user did
-        not change it."""
+        """Return a DAC setting for an edited value, or None if unchanged."""
         return self.value() + BALUN_LOSS_DB if self.edited else None
 
     def _mark_edited(self, _value) -> None:

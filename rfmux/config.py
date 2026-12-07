@@ -41,16 +41,15 @@ _cache: dict[Path | None, dict] = {}
 
 
 def template_path() -> Path:
-    """The shipped template — documentation, and what :func:`init` copies."""
+    """Return the installed configuration template path."""
     return _TEMPLATE
 
 
 def path() -> Path | None:
-    """The config file in effect, or ``None`` if you have not made one yet.
+    """Return the active configuration path, or None if no file exists.
 
-    ``$RFMUX_CONFIG`` names a file directly and is not required to exist —
-    pointing at a missing file is a mistake worth hearing about, so it raises
-    rather than quietly falling through to the search below.
+    If ``RFMUX_CONFIG`` is set, that path is required to exist; a missing
+    file raises an error instead of using another configuration file.
     """
     named = os.environ.get("RFMUX_CONFIG")
     if named:
@@ -68,14 +67,11 @@ def path() -> Path | None:
 
 
 def init(destination: Path | str | None = None, *, force: bool = False) -> Path:
-    """Copy the template somewhere you can edit it, and say where that is.
+    """Copy the configuration template to an editable file and return its path.
 
-    Defaults to ``rfmux/config.yaml``, beside the template. Falls back to the
-    per-user data directory when the package directory is not writable, which
-    is the normal state of affairs for a ``pip install`` into site-packages.
-
-    Refuses to clobber an existing file unless ``force`` — the whole point of
-    the copy is that it holds edits worth keeping.
+    The default destination is ``rfmux/config.yaml``. If the package directory
+    is not writable, the per-user data directory is used. An existing file
+    is replaced only if ``force`` is True.
     """
     if destination is not None:
         target = Path(destination).expanduser()
@@ -97,11 +93,9 @@ def init(destination: Path | str | None = None, *, force: bool = False) -> Path:
 
 
 def get(key: str, default=None):
-    """Look a dotted key up in the config file, e.g. ``get("store.directory")``.
+    """Read a dotted configuration key, such as ``store.directory``.
 
-    Returns ``default`` when there is no config file, when the key is absent,
-    or when the key is present but empty — a commented-out setting and a
-    missing one mean the same thing to a reader.
+    If the file, key, or value is missing, ``default`` is returned.
     """
     data = _load()
     node = data
@@ -113,10 +107,7 @@ def get(key: str, default=None):
 
 
 def reload() -> None:
-    """Drop the parsed config, so the next :func:`get` re-reads the file.
-
-    For editing the file with a notebook already open.
-    """
+    """Clear the configuration cache so the next access rereads the file."""
     _cache.clear()
 
 

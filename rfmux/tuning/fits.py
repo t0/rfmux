@@ -1,13 +1,14 @@
-"""Fit skewed, nonlinear, and circle models to measured resonator sections.
+"""Fit skewed, nonlinear, and circle models to resonator sweep sections.
 
-:func:`fit_sweeps` takes one module's multisweep result, writes results under
-each section's ``fits[model]`` in place. A section is one channel's pass over
-frequencies at one amplitude. Use the model readers
-below to reconstruct curves from the stored parameters.
+A sweep section is one resonator's measurement at one amplitude in one
+direction. With :func:`fit_sweeps`, the multisweep output for one module is
+modified in place. Results are stored in each section's ``fits[model]``
+dictionary. The model functions below reconstruct curves from those results.
 
 The nonlinear model and fitter are adapted from citkid
-(https://github.com/loganfoote/citkid), Apache License 2.0. This version omits
-Numba and cable delay, and estimates gain from the section's frequency extrema.
+(https://github.com/loganfoote/citkid), Apache License 2.0. In this version,
+Numba and cable delay are omitted, and gain is estimated from samples at
+both ends of the sweep section.
 """
 
 from __future__ import annotations
@@ -74,28 +75,26 @@ FIT_PARAMS = {"skewed": SKEWED_PARAMS, "nonlinear": NONLINEAR_PARAMS}
 
 
 class FitFailed(Exception):
-    """A single-trace fit failed; batch adapters record the reason."""
+    """A fit failed; the reason is included in the exception message."""
 
 
 @contextmanager
 def _suppress_optimizer_warnings():
-    """Suppress covariance warnings while a batch runs.
+    """Suppress optimizer warnings during fitting.
 
-    Set the process-wide filter before workers start and restore it after
-    they join; per-thread contexts would race when restoring the filters.
+    The process-wide warning filter is set before worker threads start and
+    restored after they finish. Separate contexts in each thread could
+    restore conflicting filters.
     """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", OptimizeWarning)
         yield
 
 
-# ─── The entry points ─────────────────────────────────────────────────────────
-
-
 def fit_sweeps(
     ms_module_output: Mapping,
     *,
-    models: Sequence[str] = MODELS,
+    models: str | Sequence[str] = MODELS,
     sections: Iterable[Mapping] | None = None,
     at_bias: bool = False,
     names=None,
@@ -112,47 +111,66 @@ def fit_sweeps(
     save=None,
     label=None,
 ) -> None:
-    """Fit selected sections in one module and write results into each section.
+    """Fit selected sweep sections from a multisweep measurement.
 
-    Results go under ``entry["fits"][model]`` with ``failed_because`` (None
-    on success). Skewed and nonlinear fits store parameters and errors; circle
-    fits store centre and radius. Skewed fits record ``normalized``; nonlinear
-    fits also store gain and residual.
-    A converged fit with excessive residual keeps its parameters
-    and records the failure reason. Rerunning a model replaces only its fits.
+    A sweep section is one resonator's measurement at one amplitude in one
+    direction. The multisweep output is modified in place: fit results are
+    stored in each selected section's ``fits[model]`` dictionary. Existing
+    results are replaced only for the requested models.
+
+    Only sections that match every supplied selection filter are fitted.
 
     Args:
-        ms_module_output: one module's multisweep output,
+        ms_module_output: Output of a multisweep measurement for one module:
             ``multisweep_output[crs.module[m].index()]``.
-        models: model names from :data:`MODELS`; all three by default.
-        sections: sweep entries from this module, or None for all. Pass the
-            entries themselves, not copies. Duplicates are fitted once, in
-            measurement order. Other filters narrow this selection further.
-            Use :func:`select_sweeps_at_amplitude` to select by amplitude.
-        at_bias: fit only the step nearest each resonator's bias amplitude in
-            the acquisition catalog. Other filters narrow this selection.
-        names: one resonator name, a sequence or set, or None for all.
-        iterations: one amplitude-step index, a sequence or set, or None for all.
-        directions: one direction, a sequence or set, or None for all.
-        approx_Qr: initial Qr estimate for the skewed fit.
-        normalize: divide by the last trace point before the skewed fit.
-            :func:`skewed_model_magnitude` returns this normalized scale.
-        fr_limit_hz: skewed-fit frequency bound around the section centre.
-            None uses 37.5% of the section span.
-        fit_nonlinearity: fit ``a``; False constrains it near zero.
-        n_extrema_points: points at each frequency end used to estimate gain.
-        max_residual: maximum acceptable nonlinear-fit residual.
-        max_workers: worker threads; None uses ``min(4, cpu_count)``.
-        progress_callback: called as ``(completed, total)`` as section results
-            are collected in input order.
-        save: save the fitted multisweep to its existing file, or create one.
-            None uses ``store.autosave_enabled()``.
-        label: filename label for a first save; existing filenames are kept.
+        models: One model name or a list or tuple of names: "skewed",
+            "nonlinear", or "circle". Defaults to all three.
+        sections: Sweep section dictionaries to fit, or None for all.
+            Pass the original dictionaries from this module, not copies.
+            Repeated entries are fitted once, in stored order. To select
+            by amplitude, use ``select_sweeps_at_amplitude()``.
+        at_bias: Fit only the amplitude step closest to each resonator's
+            bias amplitude in the catalog saved with the measurement.
+        names: Resonator name, list, tuple, or set of names, or None for all.
+        iterations: Amplitude-step index, list, tuple, or set of indices,
+            or None for all.
+        directions: Sweep direction, list, tuple, or set of directions,
+            or None for all.
+        approx_Qr: Initial estimate of the loaded quality factor for the
+            skewed fit.
+        normalize: Divide the section's IQ data by its last sample before
+            fitting the skewed model.
+        fr_limit_hz: Maximum distance, in Hz, between the skewed fit's
+            resonance frequency and the section's middle frequency sample.
+            If None, the limit is 37.5% of the section's frequency span.
+            The bounds are restricted to the measured frequency range.
+        fit_nonlinearity: Fit the nonlinear model's nonlinearity parameter
+            ``a``. If False, it is constrained near zero.
+        n_extrema_points: Number of samples at each end of the frequency
+            range used to estimate gain for the nonlinear fit.
+        max_residual: Maximum accepted nonlinear-fit error: complex RMS
+            error divided by the mean magnitude of the gain-corrected data.
+        max_workers: Number of worker threads. If None, one worker thread
+            is used per CPU, up to four threads.
+        progress_callback: Called with ``(completed, total)`` as fit results
+            are collected in stored section order.
+        save: If True, the updated multisweep is saved. If False, it is not
+            saved. If None, saving is controlled by ``store.autosave_enabled()``.
+        label: Filename label when creating a file. Existing filenames
+            are kept.
+
+    Notes:
+        For each fit, ``failed_because`` is set to None on success or to a
+        failure message. If the residual exceeds ``max_residual`` for a
+        nonlinear fit, the fitted parameters are retained.
 
     Raises:
-        TypeError: input is a whole container or a network-analysis result.
-        KeyError: the module result is missing required fields.
-        ValueError: unknown model or a filter that selects no sections.
+        TypeError: The input is a full measurement container rather than
+            one module's result, is a network-analysis result, or uses
+            an unsupported filter or models argument.
+        KeyError: Required fields are missing from the module result.
+        ValueError: A model or resonator name is unknown, sections contains
+            entries that do not belong to this module, or no sections match.
     """
     sections = _select_sections(
         ms_module_output,
@@ -194,17 +212,26 @@ def select_sweeps_at_amplitude(
     names=None,
     directions=None,
 ) -> list[dict]:
-    """Select each resonator's sweeps at its nearest measured amplitude.
+    """Select sweep sections at the closest measured amplitude for each resonator.
 
-    Return the original sweep entries, in measurement order, for passing to
-    ``fit_sweeps(..., sections=...)``. This does not fit, copy, or save them.
-    Names and directions accept the same filters as :func:`fit_sweeps`.
+    The original sweep section dictionaries are returned in stored order,
+    without fitting, copying, or saving. Pass them to
+    ``fit_sweeps(..., sections=...)`` to fit the selection.
 
-    ``amplitude`` is in DAC units; None uses each resonator's bias amplitude
-    from the acquisition catalog in ``call_params``. Matching uses
-    :func:`~rfmux.tuning.sweep_results.find_iteration_matching_amplitude`,
-    with no maximum distance and the first acquired step winning ties.
-    Inspect the selected entries' ``sweep_amplitude`` if closeness matters.
+    Args:
+        ms_module_output: Output of a multisweep measurement for one module.
+        amplitude: Target amplitude in DAC units. If None, each resonator's
+            bias amplitude from the catalog in ``call_params`` is used.
+        names: Resonator names to include, as in :func:`fit_sweeps`.
+        directions: Sweep directions to include, as in :func:`fit_sweeps`.
+
+    Notes:
+        Amplitudes are matched using
+        :func:`~rfmux.tuning.sweep_results.find_iteration_matching_amplitude`.
+        There is no maximum allowed difference from the target amplitude.
+        If two steps are equally close, the first acquired step is selected.
+        Check ``sweep_amplitude`` in the returned sections if a tolerance
+        is required.
     """
     sections = _select_sections(
         ms_module_output, names=names, directions=directions
@@ -228,7 +255,7 @@ def select_sweeps_at_amplitude(
 def fit_section(
     entry: dict,
     *,
-    models: Sequence[str] = MODELS,
+    models: str | Sequence[str] = MODELS,
     approx_Qr: float = 1e4,
     normalize: bool = True,
     fr_limit_hz: float | None = None,
@@ -236,23 +263,28 @@ def fit_section(
     n_extrema_points: int = 5,
     max_residual: float = 0.1,
 ) -> dict:
-    """Fit one section in place and return its ``fits`` dictionary.
+    """Fit one sweep section and return its ``fits`` dictionary.
 
-    Record model failures independently so other requested models still run.
+    The section is modified in place. Existing results are replaced only
+    for the requested models.
 
     Args:
-        entry: one section, as ``multisweep`` returns it: ``frequencies`` and
-            ``iq_counts`` are what get fitted.
-        models: which models to run, from :data:`MODELS`.
+        entry: Original sweep section dictionary from a multisweep result.
+            The ``frequencies`` and ``iq_counts`` arrays are fitted.
+        models: One model name or a list or tuple of names from :data:`MODELS`.
         approx_Qr, normalize, fr_limit_hz, fit_nonlinearity, n_extrema_points,
-        max_residual: as :func:`fit_sweeps`.
+        max_residual: As described in :func:`fit_sweeps`.
 
     Returns:
-        dict: the entry's ``fits`` subdict, not a copy.
+        dict: The section's ``fits`` dictionary, not a copy.
+
+    Notes:
+        Failures are recorded separately for each model. If fitting fails
+        for one model, fitting is still attempted for the remaining models.
 
     Raises:
-        ValueError: for an unknown model name, or an entry with no
-            ``frequencies`` / ``iq_counts``.
+        ValueError: No models are requested, a model name is unknown, or
+            ``frequencies`` or ``iq_counts`` is missing or None.
     """
     models = _resolve_models(models)
 
@@ -294,13 +326,14 @@ def fit_section(
 
 
 def skewed_model_magnitude(entry: Mapping) -> np.ndarray:
-    """The ``|S21|`` the skewed fit predicts, on the entry's own frequencies.
+    """Return the fitted skewed model at the sweep section's frequencies.
 
-    With ``normalize=True``, compare against
-    ``np.abs(entry["iq_counts"] / entry["iq_counts"][-1])``.
+    If the fit was normalized, the returned magnitude is on the same scale
+    as ``np.abs(entry["iq_counts"] / entry["iq_counts"][-1])``.
+    Otherwise, it is on the same scale as ``np.abs(entry["iq_counts"])``.
 
     Raises:
-        ValueError: if this entry has no converged skewed fit.
+        ValueError: No skewed fit parameters are available for this section.
     """
     fit = (entry.get("fits") or {}).get("skewed")
     if fit is None:
@@ -321,12 +354,14 @@ def skewed_model_magnitude(entry: Mapping) -> np.ndarray:
 
 
 def nonlinear_model_iq(entry: Mapping) -> np.ndarray:
-    """The complex trace the nonlinear fit predicts, in readout counts.
+    """Return the fitted nonlinear IQ model at the sweep section's frequencies.
 
-    Multiply the gain-corrected model by the stored gain, if present.
+    If a gain estimate is stored with the fit, the model is multiplied by
+    that gain to restore readout counts. Otherwise, the model values are
+    returned unchanged.
 
     Raises:
-        ValueError: if this entry has no converged nonlinear fit.
+        ValueError: No nonlinear fit parameters are available for this section.
     """
     fit = (entry.get("fits") or {}).get("nonlinear")
     if fit is None:
@@ -346,10 +381,12 @@ def nonlinear_model_iq(entry: Mapping) -> np.ndarray:
 
 
 def gain_corrected_iq(entry: Mapping) -> np.ndarray:
-    """Divide ``iq_counts`` by the readout gain estimated by the nonlinear fit.
+    """Return the sweep section's IQ data divided by the estimated readout gain.
+
+    The gain estimate is taken from the stored nonlinear fit.
 
     Raises:
-        ValueError: if this entry has no nonlinear fit with a gain estimate.
+        ValueError: No nonlinear gain estimate is available for this section.
     """
     fit = (entry.get("fits") or {}).get("nonlinear")
     gain = (fit or {}).get("gain")
@@ -362,10 +399,10 @@ def gain_corrected_iq(entry: Mapping) -> np.ndarray:
 
 
 def centered_iq(entry: Mapping) -> np.ndarray:
-    """``iq_counts`` with the fitted circle centre subtracted.
+    """Return the sweep section's IQ data with the fitted circle centre subtracted.
 
     Raises:
-        ValueError: if this entry has no converged circle fit.
+        ValueError: No fitted circle centre is available for this section.
     """
     fit = (entry.get("fits") or {}).get("circle")
     if not fit or fit.get("center") is None:
@@ -384,29 +421,30 @@ def collect_fit_params(
     iterations=None,
     directions=None,
 ) -> list[dict]:
-    """Collect one model's parameters, one row per section.
+    """Collect fitted parameters for one model, with one row per sweep section.
 
     For example::
 
         rows = collect_fit_params(ms_module_output, "skewed")
         plt.hist([r["params"]["Qi"] for r in rows], bins=40)
 
-    Omit fits without parameters. Include fits rejected by ``max_residual``;
-    filter on ``failed_because`` to exclude them.
-
     Args:
-        ms_module_output: one module's multisweep output, as
-            :func:`fit_sweeps` takes it.
-        model: which model's parameters, from :data:`FIT_PARAMS`.
-        names: resonators to include; every one of them by default.
-        iterations: amplitude steps to include; every one by default.
-        directions: sweep directions to include; both by default.
+        ms_module_output: Output of a multisweep measurement for one module.
+        model: Model name from :data:`FIT_PARAMS`.
+        names: Resonator names to include, as in :func:`fit_sweeps`.
+        iterations: Amplitude-step indices to include, as in :func:`fit_sweeps`.
+        directions: Sweep directions to include, as in :func:`fit_sweeps`.
 
     Returns:
-        list[dict]: ``name``, ``iteration``, ``direction``, ``amplitude``,
-        ``params``, ``errors`` and ``failed_because``, in the order the sections
-        were measured. ``params`` and ``errors`` are the entry's own dicts, not
-        copies.
+        list[dict]: Rows in stored section order, with ``name``, ``iteration``,
+        ``direction``, ``amplitude``, ``params``, ``errors``, and
+        ``failed_because``. The stored parameter dictionary is returned
+        without copying. The stored error dictionary is also returned unless
+        it is missing or empty, in which case a new empty dictionary is used.
+
+    Notes:
+        Fits without parameters are omitted. Fits rejected by ``max_residual``
+        are included; filter on ``failed_because`` to exclude them.
     """
     if model not in FIT_PARAMS:
         raise ValueError(
@@ -443,7 +481,7 @@ def collect_fit_params(
 
 
 def _iter_sections(ms_module_output: Mapping):
-    """Yield section dictionaries with their coordinates and original entry."""
+    """Yield each sweep section with its name, amplitude-step index, and direction."""
     _refuse_container(ms_module_output)
     _refuse_netanal(ms_module_output)
     for iteration, by_direction in ms_module_output["results"].items():
@@ -458,7 +496,7 @@ def _iter_sections(ms_module_output: Mapping):
 
 
 def _as_filter(wanted, what: str) -> set | None:
-    """Return a set, treating a scalar as one item and None as all items."""
+    """Convert filter values to a set, or return None for no restriction."""
     if wanted is None:
         return None
     if isinstance(wanted, (str, int, np.integer)):
@@ -472,7 +510,7 @@ def _as_filter(wanted, what: str) -> set | None:
 
 
 def _filter_names(names, available: set[str]) -> set[str]:
-    """Select names, rejecting any absent from the sections."""
+    """Return the requested names, raising ValueError for names not measured."""
     wanted = _as_filter(names, "names")
     if wanted is None:
         return set(available)
@@ -491,7 +529,10 @@ def _select_sections(
     ms_module_output: Mapping, *, names=None, iterations=None, directions=None,
     allow_empty: bool = False, entries: Iterable[Mapping] | None = None,
 ) -> list[dict]:
-    """Select sections in stored order, optionally allowing no matches."""
+    """Return matching sweep sections in stored order.
+
+    If ``allow_empty`` is False, ValueError is raised when no sections match.
+    """
     sections = list(_iter_sections(ms_module_output))
     if not sections and not allow_empty:
         raise ValueError("There are no sections in this result to fit.")
@@ -529,12 +570,10 @@ def _select_sections(
     return selected
 
 
-def _resolve_models(models: Sequence[str]) -> tuple[str, ...]:
+def _resolve_models(models: str | Sequence[str]) -> tuple[str, ...]:
     """Validate model names and return a tuple."""
     if isinstance(models, str):
-        raise TypeError(
-            f"models must be a sequence: use ({models!r},) for one model."
-        )
+        models = (models,)
     resolved = tuple(models)
     if not resolved:
         raise ValueError(
@@ -553,7 +592,7 @@ def _resolve_models(models: Sequence[str]) -> tuple[str, ...]:
 def _fit_sections(
     sections: list[dict],
     *,
-    models: Sequence[str] = MODELS,
+    models: str | Sequence[str] = MODELS,
     approx_Qr: float = 1e4,
     normalize: bool = True,
     fr_limit_hz: float | None = None,
@@ -563,7 +602,7 @@ def _fit_sections(
     max_workers: int | None = None,
     progress_callback=None,
 ) -> None:
-    """Fit sections in place and report progress in stored order."""
+    """Fit sweep sections in place, reporting progress in stored order."""
     models = _resolve_models(models)
     fit_options = {
         "models": models,
@@ -616,7 +655,7 @@ def _failed_fit(model: str, exc: Exception) -> dict:
 
 
 def _skewed_fit(frequencies, iq_counts, *, approx_Qr, normalize, fr_limit_hz, **_):
-    """Run the skewed Lorentzian and shape the result for storage."""
+    """Fit the skewed Lorentzian and return a result dictionary."""
     try:
         params, errors = fit_skewed(
             frequencies,
@@ -634,7 +673,7 @@ def _nonlinear_fit(
     frequencies, iq_counts, *, fit_nonlinearity, n_extrema_points, max_residual,
     sweep_direction=None, **_
 ):
-    """Remove the gain, run the nonlinear model, and shape the result."""
+    """Correct for gain, fit the nonlinear model, and return a result dictionary."""
     result = {
         "params": None,
         "errors": None,
@@ -672,7 +711,7 @@ def _nonlinear_fit(
 
 
 def _circle_fit(frequencies, iq_counts, **_):
-    """Fit an algebraic circle and format the stored result."""
+    """Fit an algebraic circle and return a result dictionary."""
     xc, yc, radius = circle_fit_pratt(iq_counts.real, iq_counts.imag)
     if xc is None:
         return {
@@ -698,23 +737,24 @@ _FITTERS = {
 
 
 def s21_skewed(f, fr, Qr, Qcre, Qcim, A):
-    """Skewed Lorentzian model for ``|S21|``, after the hidfmux implementation.
+    """Evaluate the skewed Lorentzian magnitude from the hidfmux implementation.
 
-    Complex coupling ``Qe = Qcre + 1j*Qcim`` produces the asymmetry.
-    A multiplicative penalty discourages effective ``Qc`` near or below ``Qr``;
-    invalid parameters return infinity.
+    The asymmetry is determined by the complex coupling
+    ``Qe = Qcre + 1j*Qcim``. A multiplicative penalty is applied when the
+    effective ``Qc`` is near or below ``Qr``.
 
     Args:
         f (np.ndarray): Frequencies (Hz).
         fr (float): Resonance frequency (Hz).
-        Qr (float): Total (loaded) quality factor.
-        Qcre (float): Real part of the complex coupling Q.
-        Qcim (float): Imaginary part of the complex coupling Q.
-        A (float): Overall scale. Near 1 when the trace was normalized.
+        Qr (float): Loaded quality factor.
+        Qcre (float): Real part of the complex coupling quality factor.
+        Qcim (float): Imaginary part of the complex coupling quality factor.
+        A (float): Overall magnitude scale.
 
     Returns:
-        np.ndarray: modelled ``|S21|``, ``inf`` where the parameters are
-        outside the model's accepted domain.
+        np.ndarray: Modelled ``|S21|``, including the penalty. Values outside
+        the accepted parameter domain and non-finite magnitudes are returned
+        as ``inf``.
     """
     if Qcre <= 1e-9 or Qr <= 1e-9 or abs(fr) < 1e-12:
         return np.full_like(f, np.inf)
@@ -749,32 +789,35 @@ def fit_skewed(
     normalize: bool = True,
     fr_limit_hz: float | None = None,
 ) -> tuple[dict, dict]:
-    """Fit :func:`s21_skewed` to one trace's magnitude.
+    """Fit the skewed Lorentzian model to a sweep section's IQ magnitude.
 
     Args:
         frequencies (np.ndarray): Frequencies (Hz).
-        s21 (np.ndarray): The complex trace. Only its magnitude is fitted.
-        approx_Qr (float): Initial guess for Qr.
-        normalize (bool): Divide the trace by its last point first, so ``A``
-            comes out near 1.
-        fr_limit_hz (float | None): Bound ``fr`` to within this much of the
-            trace's middle frequency. None uses 37.5% of the span to limit fits
-            to the central part of the section.
+        s21 (np.ndarray): Complex IQ data. Only the magnitude is fitted.
+        approx_Qr (float): Initial estimate of the loaded quality factor.
+        normalize (bool): If True, the IQ data are divided by the last sample
+            before fitting.
+        fr_limit_hz (float | None): Maximum distance, in Hz, between the fitted
+            resonance frequency and the middle frequency sample. If None,
+            the limit is 37.5% of the section's frequency span. The bounds
+            are restricted to the measured frequency range.
 
     Returns:
-        tuple[dict, dict]: ``(params, errors)``.
+        tuple[dict, dict]: ``(params, errors)``. Both dictionaries contain
+        ``fr``, ``Qr``, ``Qc``, ``Qi``, ``Qcre``, ``Qcim``, and ``A``.
+        Errors are one-sigma uncertainties. For the derived ``Qc`` and ``Qi``,
+        uncertainties are calculated by first-order propagation of the full
+        fit covariance, including correlations.
 
-        *params* holds ``fr``, ``Qr``, ``Qc``, ``Qi``, ``Qcre``, ``Qcim`` and
-        ``A``. ``Qi`` may be ``inf`` — a lossless resonator is a fit result,
-        not a failure. *errors* holds one-sigma uncertainties for all seven
-        parameters. ``Qc`` and ``Qi`` use first-order propagation of the full
-        fit covariance, including correlations. The approximation can be poor
-        near vanishing internal loss; ``Qi = inf`` has infinite uncertainty.
+    Notes:
+        The uncertainty approximation may be poor near zero internal loss.
+        A lossless result is represented by ``Qi = inf`` with infinite
+        uncertainty and is not treated as a failed fit.
 
     Raises:
-        FitFailed: if the fit did not converge, or converged on something
-            unphysical. The message says which.
-        ValueError: if the two arrays do not describe the same trace.
+        FitFailed: The data cannot be fitted or normalized, optimization
+            fails, or the fitted parameters or covariance are invalid.
+        ValueError: The frequency and IQ arrays have different shapes.
     """
     frequencies = np.asarray(frequencies, dtype=float)
     s21 = np.asarray(s21)
@@ -889,39 +932,40 @@ def _resolve_sweep_direction(frequencies, sweep_direction: str | None) -> str:
 
 def nonlinear_iq(f, fr, Qr, amp, phi, a, i0, q0, *,
                  sweep_direction: str | None = None):
-    """Transmission through a nonlinear resonator::
+    """Evaluate the complex transmission through a nonlinear resonator::
 
         S21 = (i0 + 1j*q0) * (1 - amp*exp(1j*phi) / (cos(phi)*(1 + 2j*y)))
 
-    where ``y`` is the detuning from the power-shifted resonance and ``yg`` the
-    generator's detuning from the low-power resonance ``fr``, related by
+    The detuning from the power-shifted resonance, ``y``, is related to the
+    generator detuning from the low-power resonance, ``yg``, by
     Swenson et al. 2013 (J. Appl. Phys. 113, 104501), eq. 13::
 
         y = yg + a / (1 + 4 y^2)      where yg = Qr * (f - fr) / fr
 
-    Increasing stored energy shifts the resonance toward lower frequencies.
-    For ``a > 4*sqrt(3)/9``, the relation is multivalued (bifurcation).
-    The curve has a step where :func:`get_y_nonlinear` reaches the end of the selected stable branch.
-
-    This model has no cable-delay parameter.
+    With increasing stored energy, the resonance shifts to lower frequencies.
+    Above :data:`BIFURCATION_A`, multiple solutions are possible. The stable
+    solution is selected by :func:`get_y_nonlinear` using the sweep direction.
+    The transmission is discontinuous at the end of the selected stable
+    branch. Cable delay is not included in this model.
 
     Args:
         f (np.ndarray): Frequencies (Hz).
-        fr (float): Resonance frequency (Hz).
-        Qr (float): Total (loaded) quality factor.
-        amp (float): ``Qr / Qc``, so ``0 < amp < 1``.
-        phi (float): Impedance-mismatch rotation between resonator and readout
-            (radians).
-        a (float): Nonlinearity. Bifurcation is at :data:`BIFURCATION_A`,
-            ``4*sqrt(3)/9 ≈ 0.7698``; a linear resonator has ``a`` near 0.
-        i0 (float): Real part of the overall gain and phase offset.
-        q0 (float): Imaginary part of the same.
-        sweep_direction: Acquisition direction; inferred from frequency order
-            when omitted. Assumes the sweep entered from outside bistability.
-            Direction alone does not specify a state prepared inside it.
+        fr (float): Low-power resonance frequency (Hz).
+        Qr (float): Loaded quality factor.
+        amp (float): ``Qr / Qc``; the physical range is ``0 < amp < 1``.
+        phi (float): Rotation due to impedance mismatch between the resonator
+            and readout (radians).
+        a (float): Nonlinearity parameter. Bifurcation occurs at
+            ``4*sqrt(3)/9 ≈ 0.7698``. If zero, the resonator is linear.
+        i0 (float): Real part of the complex transmission scale.
+        q0 (float): Imaginary part of the complex transmission scale.
+        sweep_direction: "upward" or "downward". If None, the direction is
+            inferred from the frequency order. The sweep is assumed to start
+            outside the bistable interval; an initial state inside that
+            interval cannot be specified by direction alone.
 
     Returns:
-        np.ndarray: complex S21 at each frequency.
+        np.ndarray: Complex S21 at each frequency.
     """
     yg = Qr * (f - fr) / fr
     y = get_y_nonlinear(
@@ -931,16 +975,19 @@ def nonlinear_iq(f, fr, Qr, amp, phi, a, i0, q0, *,
 
 
 def get_y_nonlinear(yg, a, *, sweep_direction: str = "upward"):
-    """The detuning ``y`` that solves Swenson et al. 2013 eq. 13,
-    ``y = yg + a / (1 + 4 y^2)``.
+    """Solve for detuning in Swenson et al. 2013, eq. 13::
 
-    For positive ``a``, the root lies in ``[yg, yg + a]``. Below bifurcation
-    (``a < 4*sqrt(3)/9``), there is one root. Twelve bisection steps narrow the
-    bracket, followed by four clipped Newton steps.
-    Above bifurcation, upward sweeps take the smallest root and downward
-    sweeps the largest. These are the stable branches reached from outside
-    the bistable interval. A derivative across their jumps is meaningless.
-    ``a == 0`` is the linear case and returns *yg* untouched.
+        y = yg + a / (1 + 4 y^2)
+
+    For positive ``a``, the solution is in ``[yg, yg + a]``. Below bifurcation
+    (``a < 4*sqrt(3)/9``), the solution is unique. Above bifurcation, the
+    smallest root is selected for upward sweeps and the largest for downward
+    sweeps. These are the stable solutions reached by sweeping from outside
+    the bistable interval.
+
+    The solution interval is narrowed by 12 bisection steps, followed by four
+    Newton steps restricted to that interval. If ``a`` is zero, ``yg`` is
+    returned unchanged. The derivative is undefined at a branch jump.
 
     Args:
         yg (float | np.ndarray): Generator detuning from the low-power
@@ -949,8 +996,8 @@ def get_y_nonlinear(yg, a, *, sweep_direction: str = "upward"):
         sweep_direction: "upward" or "downward".
 
     Returns:
-        float | np.ndarray: detuning from the power-shifted resonance, in units
-        of ``fr / Qr``, matching *yg*'s shape.
+        float | np.ndarray: Detuning from the power-shifted resonance, in
+        units of ``fr / Qr``, with the same shape as ``yg``.
     """
     sweep_direction = _resolve_sweep_direction(yg, sweep_direction)
     if a == 0:
@@ -990,23 +1037,24 @@ def get_y_nonlinear(yg, a, *, sweep_direction: str = "upward"):
 
 
 def remove_gain(frequencies, iq, *, n_extrema_points: int = 5):
-    """Divide out the readout gain, estimated from the section's own ends.
+    """Estimate and remove readout gain from a sweep section's IQ data.
 
-    Assumes both ends are off-resonance. Their complex mean estimates gain
-    and phase without a separate gain scan.
+    The complex gain is estimated by averaging samples from both ends of
+    the IQ array. Both ends are assumed to be off resonance.
 
     Args:
-        frequencies (np.ndarray): Frequencies (Hz). Used only for its length.
-        iq (np.ndarray): The complex trace.
-        n_extrema_points (int): Points to average at each end, limited to
+        frequencies (np.ndarray): Frequencies (Hz). Only the array length is used.
+        iq (np.ndarray): Complex IQ data.
+        n_extrema_points (int): Number of samples to average at each end.
+            The number used is
             ``max(1, min(n_extrema_points, len(frequencies) // 4))``.
 
     Returns:
-        tuple[np.ndarray, complex]: the gain-corrected trace, and the complex
-        gain that was divided out.
+        tuple[np.ndarray, complex]: ``(corrected_iq, gain)``, where
+        ``corrected_iq = iq / gain``.
 
     Raises:
-        FitFailed: if the estimated gain magnitude is at most ``1e-10``.
+        FitFailed: The estimated gain magnitude is at most ``1e-10``.
     """
     n_average = max(1, min(n_extrema_points, len(frequencies) // 4))
     gain = complex(
@@ -1021,18 +1069,19 @@ def remove_gain(frequencies, iq, *, n_extrema_points: int = 5):
 
 
 def guess_p0_nonlinear(f, z) -> list[float]:
-    """Estimate nonlinear parameters from a gain-corrected section.
+    """Estimate initial nonlinear model parameters from gain-corrected IQ data.
 
-    Estimate Qr from the nearest samples 3 dB above the dip on each side,
-    falling back to 1e4 if either side is missing. This is a starting estimate,
-    not a measured linewidth.
+    The initial ``Qr`` is estimated from the nearest samples on either side
+    of the minimum that are more than 3 dB above it. If either sample is
+    missing or their frequencies are equal, ``1e4`` is used. The estimate is
+    restricted to ``[1e3, 1e7]`` and is not a measured linewidth.
 
     Args:
         f (np.ndarray): Frequencies (Hz).
-        z (np.ndarray): The complex trace, gain-corrected.
+        z (np.ndarray): Gain-corrected complex IQ data.
 
     Returns:
-        list[float]: ``[fr, Qr, amp, phi, a, i0, q0]``.
+        list[float]: Initial values of ``[fr, Qr, amp, phi, a, i0, q0]``.
     """
     magnitude = np.abs(z)
     deepest = np.argmin(magnitude)
@@ -1079,44 +1128,50 @@ def fit_nonlinear_iq(
     max_iterations: int = 3,
     sweep_direction: str | None = None,
 ) -> tuple[dict, dict, float]:
-    """Fit :func:`nonlinear_iq` to one gain-corrected complex trace.
+    """Fit the nonlinear resonator model to gain-corrected complex IQ data.
 
-    Fit stacked real and imaginary parts. Scale ``fr`` by ``1e-6`` and ``Qr``
-    by ``1e-4`` during optimization.
+    The real and imaginary parts are fitted together. During optimization,
+    ``fr`` is scaled by ``1e-6`` and ``Qr`` by ``1e-4``. Input bounds, initial
+    values, and returned parameters are in the original units.
 
     Args:
         frequencies (np.ndarray): Frequencies (Hz).
-        z (np.ndarray): The complex trace, with the readout gain already
-            divided out — see :func:`remove_gain`.
-        fit_nonlinearity (bool): Fit ``a``. False constrains it to
-            ``[-1e-10, 1e-10]`` to approximate a linear resonator.
-        bounds (tuple[list, list] | None): Lower and upper bounds on
-            ``[fr, Qr, amp, phi, a, i0, q0]``. None uses the section's own
-            frequency range for ``fr``, ``Qr`` in ``[1e3, 1e7]``, ``amp`` in
-            ``[0.01, 0.99]``, ``phi`` in ``[-pi/2, pi/2]``, ``a`` in
-            ``[0, 0.9]`` and ``i0``, ``q0`` in ``[-100, 100]``. The upper bound
-            on ``a`` permits fits above :data:`BIFURCATION_A`, using the
-            stable branch selected by ``sweep_direction``.
-        p0 (list | None): Initial guesses. None reads them off the trace with
+        z (np.ndarray): Complex IQ data with readout gain removed: the first
+            value returned by :func:`remove_gain`.
+        fit_nonlinearity (bool): If False, the nonlinearity parameter ``a`` is
+            constrained to ``[-1e-10, 1e-10]`` to approximate a linear
+            resonator.
+        bounds (tuple[list, list] | None): Lower and upper bounds for
+            ``[fr, Qr, amp, phi, a, i0, q0]``. If None, ``fr`` is restricted
+            to the measured frequency range. The other default bounds are
+            ``Qr: [1e3, 1e7]``, ``amp: [0.01, 0.99]``, ``phi: [-pi/2, pi/2]``,
+            ``a: [0, 0.9]``, and ``i0, q0: [-100, 100]``. The bounds on ``a``
+            are overridden if ``fit_nonlinearity`` is False.
+        p0 (list | None): Initial parameter values in the same order as
+            ``bounds``. If None, they are estimated by
             :func:`guess_p0_nonlinear`.
-        sweep_direction: Acquisition direction; inferred before sorting if
-            omitted. The model assumes entry from outside bistability.
-        max_iterations (int): Maximum optimizer attempts. Refine a fit below
-            residual 0.1; otherwise reduce the amplitude guess. Stop below
-            residual ``1e-3`` or on an optimizer exception.
+        max_iterations (int): Maximum number of optimization attempts. If the
+            residual is below 0.1, the fitted parameters are used as the next
+            initial values. Otherwise, the amplitude estimate is reduced.
+            Fitting stops if the residual is below ``1e-3`` or an optimizer
+            exception is raised.
+        sweep_direction: "upward" or "downward". If None, the direction is
+            inferred before the frequencies are sorted. The sweep is assumed
+            to start outside the bistable interval.
 
     Returns:
-        tuple[dict, dict, float]: ``(params, errors, residual)``.
-
-        *params* holds the seven fitted parameters plus ``Qc`` and ``Qi``,
-        derived from ``Qr`` and ``amp`` where ``amp < 1``. *residual* is the
-        RMS error over the mean magnitude — dimensionless, and the number
-        :func:`fit_sweeps` thresholds on.
+        tuple[dict, dict, float]: ``(params, errors, residual)`` for the attempt
+        with the lowest residual. The parameter dictionary contains the seven
+        fitted values, plus ``Qc`` and ``Qi`` derived from ``Qr`` and ``amp``
+        when ``amp < 1``. The error dictionary contains one-sigma uncertainties
+        for the seven fitted parameters. The residual is the complex RMS error
+        divided by the mean magnitude of ``z``; see :func:`calculate_residuals`.
+        It is compared with ``max_residual`` in :func:`fit_sweeps`.
 
     Raises:
-        FitFailed: if no iteration converged. The message carries the
-            optimizer's failure message.
-        ValueError: if the two arrays do not describe the same trace.
+        FitFailed: No attempt produced a finite residual.
+        ValueError: The frequency and IQ arrays have different shapes, or
+            the sweep direction is invalid.
     """
     frequencies = np.asarray(frequencies, dtype=float)
     z = np.asarray(z)
@@ -1211,9 +1266,10 @@ def fit_nonlinear_iq(
 
 
 def calculate_residuals(measured: np.ndarray, modelled: np.ndarray) -> float:
-    """Return complex RMS error divided by the measured mean magnitude.
+    """Return the complex RMS error divided by the mean measured magnitude.
 
-    Return the unnormalized RMS error when the mean magnitude is zero.
+    If the mean measured magnitude is zero, the RMS error is returned
+    without normalization.
     """
     rms = np.sqrt(np.mean(np.abs(measured - modelled) ** 2))
     mean_magnitude = np.mean(np.abs(measured))
@@ -1224,18 +1280,19 @@ def calculate_residuals(measured: np.ndarray, modelled: np.ndarray) -> float:
 
 
 def circle_fit_pratt(x, y):
-    """Fit an algebraic circle using centred moments and a pseudoinverse.
+    """Fit a circle to IQ data using centred moments and a pseudoinverse.
 
-    Minimizes an algebraic residual, not geometric distance to the circle.
-    Degenerate point sets are not explicitly rejected.
+    An algebraic residual is minimized, rather than the geometric distance
+    to the circle. Degenerate point sets are not explicitly rejected.
 
     Args:
         x (np.ndarray): Real components (I).
         y (np.ndarray): Imaginary components (Q).
 
     Returns:
-        tuple: ``(xc, yc, radius)``, or ``(None, None, None)`` for fewer than
-        three points, a failed solve, or an invalid result.
+        tuple: ``(xc, yc, radius)``. If there are fewer than three points,
+        the solve fails, or the result is invalid, ``(None, None, None)``
+        is returned.
     """
     x = np.asarray(x)
     y = np.asarray(y)
@@ -1280,7 +1337,10 @@ def circle_fit_pratt(x, y):
 
 
 def center_resonance_iq_circle(iq):
-    """Fit and subtract an IQ circle centre; return the input if fitting fails."""
+    """Return IQ data with the fitted circle centre subtracted.
+
+    If the circle fit fails, the original input is returned.
+    """
     xc, yc, _ = circle_fit_pratt(np.asarray(iq).real, np.asarray(iq).imag)
     if xc is None:
         return iq

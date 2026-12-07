@@ -52,21 +52,19 @@ async def standard_array(
     *,
     module: int = STANDARD_MODULE,
 ) -> tuple[CRS, _resonators.ResonatorCatalog]:
-    """Stand up the standard array and hand back the board and its catalog.
+    """Create the standard simulated array and return its board and catalog.
 
-    The catalog has one resonator per channel, in frequency order, at the tone
-    the simulator's own biasing chose and at its bias amplitude: the point the
-    tuning flow starts from when the array has already been found once. Names
-    are derived from the frequencies, so they are the same every run.
+    The catalog contains one resonator per channel at the simulator's initial
+    bias frequency and amplitude. Names are derived from frequency for
+    reproducibility with the same configuration.
 
     Args:
-        overrides: changes to :data:`STANDARD_ARRAY`, applied on top of it. A
-            test that passes any should say what it changed in its name.
-        module: which module to serve the array on.
+        overrides: Configuration values that override ``STANDARD_ARRAY``.
+        module: Module on which to generate the array.
 
     Returns:
-        ``(crs, catalog)``. The CRS is resolved and its resonators generated;
-        no UDP streaming has been started.
+        tuple: ``(crs, catalog)`` after the board is resolved and the
+        resonators are generated. UDP streaming is not started.
     """
     cfg = dict(STANDARD_ARRAY)
     if overrides:

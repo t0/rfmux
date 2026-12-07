@@ -1,7 +1,8 @@
 """Measure a wideband complex S21 trace by assigning NCOs and channel tones.
 
-Returns ``{module_id: na_module_output}``, with the trace in ``na_module_output["results"]`` and
-measurement settings in ``na_module_output["call_params"]``.
+The result is ``{module_id: na_module_output}``. Measurement arrays are
+stored in ``na_module_output["results"]``, and settings in
+``na_module_output["call_params"]``.
 """
 
 import warnings
@@ -56,8 +57,8 @@ async def take_netanal(
         npoints: total frequency points.
         max_chans: maximum number of tones measured simultaneously.
             Must not exceed the board's available channel count.
-        max_span: maximum bandwidth per NCO setting, Hz. None uses the
-            firmware-dependent usable bandwidth. Explicit values must be
+        max_span: Maximum bandwidth per NCO setting, in Hz. If None, the
+            usable bandwidth for the firmware version is used. Explicit values must be
             positive, finite and no larger than that bandwidth. The resolved
             value is recorded in call_params.
         rotate_phase_to_0: rotate the trace so the first point in the sweep
@@ -71,23 +72,23 @@ async def take_netanal(
         progress_callback: called with ``(module, percent)``.
         data_callback: called with ``(module, partial)`` during acquisition;
             partial data holds ``frequencies`` and ``iq_counts``.
-        save: True writes one file after all requested modules complete;
-            False skips writing. None uses store.autosave_enabled().
+        save: If True, one file is saved after all requested modules complete.
+            If False, it is not saved. If None, saving is controlled by
+            ``store.autosave_enabled()``.
         label: label appended to the filename when saving.
 
     Returns:
         dict: ``{module_id: na_module_output}``, keyed by
             ``crs.module[m].index()``.
-        ``na_module_output["results"]`` holds ``frequencies`` (Hz), complex
-        ``iq_counts`` and ``iq_volts``, drive-referenced ``magnitude_db``,
-        ``sweep_amplitude`` (fraction of DAC full scale),
-        ``sweep_amplitude_dbm`` (per-tone output power), and
-            ``sweep_direction``.
-        ``magnitude_db`` is received power in dBm minus sweep_amplitude_dbm;
-        it is None if drive power is unavailable. It has the same sample
-        order as frequencies and IQ. Use
-            :func:`rfmux.tuning.find_resonances_in_netanal` to search for
-            dips.
+        ``na_module_output["results"]`` contains ``frequencies`` (Hz), complex
+        ``iq_counts`` and ``iq_volts``, ``magnitude_db``, ``sweep_amplitude``
+        (fraction of DAC full scale), ``sweep_amplitude_dbm`` (per-tone output
+        power), and ``sweep_direction``.
+
+        ``magnitude_db`` is received power in dBm minus ``sweep_amplitude_dbm``.
+        It is None if drive power is unavailable. All measurement arrays are
+        in the same sample order. Use
+        :func:`rfmux.tuning.find_resonances_in_netanal` to detect dips.
     """
     sweep_direction = resolve_direction(sweep_direction)
 

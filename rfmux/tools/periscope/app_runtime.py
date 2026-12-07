@@ -23,14 +23,11 @@ class PeriscopeRuntime:
     """Mixin providing runtime methods for :class:`Periscope`."""
     
     def _convert_iq_data(self, rawI: np.ndarray, rawQ: np.ndarray, ch_val: int) -> tuple[np.ndarray, np.ndarray]:
-        """One channel's samples in the units the plots are drawn in.
+        """Convert one channel's samples to the selected display units.
 
-        Every plot converts through here, so no two of them can disagree
-        about what a channel is showing.  df mode gives frequency shift
-        and dissipation, both in hertz, for a channel that carries a
-        calibration; a channel without one keeps whatever the counts or
-        volts modes would have shown, which is why the conversion is per
-        channel and not per row.
+        In df mode, calibrated channels are converted to frequency shift and
+        dissipation in Hz. Without calibration, counts or volts are returned
+        according to ``real_units``.
         """
         if self.unit_mode == "df" and hasattr(self, 'df_calibrations') and self.module in self.df_calibrations:
             df_cal = self.df_calibrations[self.module].get(ch_val)
@@ -1391,8 +1388,11 @@ class PeriscopeRuntime:
         if ddict[ch_val]["Cmplx"].isVisible(): ddict[ch_val]["Cmplx"].setData(freq_dsb, psd_dsb)
 
     def _wait_for_bias_writes(self, timeout_ms: int = 10_000) -> None:
-        """Let a running Apply Bias finish: cut off between moving the NCO and
-        setting the tones, it would leave every tone displaced."""
+        """Wait for Apply Bias to finish before shutdown.
+
+        Interrupting between the NCO change and tone writes would leave tones
+        at incorrect frequencies.
+        """
         for panel in self.findChildren(MultisweepPanel):
             task = getattr(panel, "_apply_bias_task", None)
             if task is not None and task.isRunning():
@@ -1585,8 +1585,7 @@ class PeriscopeRuntime:
         return dac_scales
     
     def open_bias_catalog(self, path) -> None:
-        """A bias_catalog file in the tuning window a capture's Tuning item
-        opens, with the NCO and DAC scale it was applied at."""
+        """Open an applied bias catalog with its recorded NCO and DAC scale."""
         applied = load_bias_catalog(path)
         setting = applied.dac_scale_setting_dbm
         rows = tuning_rows(
@@ -1597,19 +1596,16 @@ class PeriscopeRuntime:
                                        Path(path).name)
 
     def open_catalog_file(self, path) -> None:
-        """A catalog file (Save Catalog) in the tuning window. The file has no
-        NCO or DAC scale, so the window shows the catalog without them."""
+        """Open a catalog for review without NCO or DAC-scale metadata."""
         catalog = load_catalog(path)
         return self.open_tuning_window(tuning_rows(catalog), catalog.module,
                                        Path(path).name)
 
     def open_tuning_window(self, tuning: dict, module: int, name: str = "capture"):
-        """Browse the sweeps a capture's channels were tuned with.
+        """Display calibration sweep sections recorded with a capture.
 
-        Read-only: the board is neither consulted nor changed. The rows
-        become the catalog and the multisweep they came from, and the panel
-        draws them the way it draws any other loaded sweep -- one sweep per
-        resonator, at the amplitude it is biased at.
+        The tuning rows are reconstructed as a catalog and multisweep for the
+        panel. The board is neither queried nor modified.
         """
         try:
             container = multisweep_from_tuning(
@@ -1650,11 +1646,10 @@ class PeriscopeRuntime:
         return panel
 
     def _tuning_module_id(self, module: int) -> str:
-        """What to key a capture's tuning container by.
+        """Return a module identifier for the capture's tuning container.
 
-        The board's own identifier when there is one, so the container reads
-        like any other; the module alone when Periscope has no board, which
-        is the review case.
+        The board identifier is included when a board is connected; otherwise,
+        the module number is used alone.
         """
         try:
             return self.crs.module[module].index()
@@ -1698,17 +1693,7 @@ class PeriscopeRuntime:
         self._noise_task = None
 
     def _load_multisweep_analysis(self, container: dict):
-        """Show a saved multisweep in a docked panel, one panel per module.
-
-        A panel holds one module because a catalog belongs to one, so a
-        container that ran over several opens as several panels -- the same way
-        measuring them does.
-
-        Args:
-            container (dict): what ``multisweep`` returned, as ``store.load``
-                read it back: one output block per module, keyed by module
-                identifier.
-        """
+        """Open one docked panel per module in a saved multisweep container."""
         try:
             # DAC scale is the board's to state, not the file's, so a loaded
             # sweep shows dBm when a board is connected and counts when none is.

@@ -30,15 +30,11 @@ from ...tuning.sweep_results import DIRECTIONS, merge_modules, pack_multisweep
 
 @dataclass(frozen=True, slots=True)
 class _SweepTarget:
-    """Normalized sweep parameters for one resonator.
+    """Resolved sweep parameters for one resonator.
 
-    The two ways of asking for a sweep — a catalog, or a bare
-    ``center_frequencies`` list — are resolved into a list of these at the top
-    of the macro, so the measurement loop uses a single target representation.
-
-    No amplitude: a target is *what* is swept, and it is swept once per step of
-    the amplitude schedule. Each pass's amplitude arrives beside the targets,
-    as the step's own ``{name: amplitude}``.
+    Catalogs and frequency lists are converted to this common representation
+    before measurement. Amplitudes are supplied separately for each schedule
+    step as ``{name: amplitude}``.
     """
 
     name: str  # identity, and the key this sweep comes back under
@@ -50,11 +46,10 @@ def _resolve_section_names(
     center_frequencies: list[float],
     names: list[str] | None,
 ) -> list[str]:
-    """Name every entry of a bare frequency list.
+    """Return a name for each supplied centre frequency.
 
-    Without *names*, sections are called ``S0001…`` in the order they were
-    passed — S for section, and visibly not a catalog's drawn names (``BOTA``,
-    ``KOZR``), so a result dict says which of the two it came from at a glance.
+    If names are omitted, ``S0001``, ``S0002``, and so on are assigned in
+    input order, distinguishing these sections from catalog resonators.
     """
     count = len(center_frequencies)
 
@@ -85,12 +80,10 @@ def _check_sweep_input(
     catalog: ResonatorCatalog | None,
     center_frequencies: list[float] | Mapping[str, float] | None,
 ) -> None:
-    """A catalog with optional named centers, or a bare frequency list.
+    """Validate the catalog and centre-frequency arguments.
 
-    Checked at the very top of the macro as well as here, because everything
-    after it — the module, the amplitudes, the channels — is a question about
-    an input that may not exist, and "module is required" is a poor answer to
-    a call that named nothing to sweep.
+    This check is performed before resolving modules, amplitudes, and channels
+    so a missing sweep target is reported directly.
     """
     if catalog is not None and isinstance(center_frequencies, Mapping):
         return
@@ -232,12 +225,12 @@ def _resolve_schedule(
     defaults: dict[str, float] | None,
     amp_units=None,
 ) -> AmplitudeSchedule:
-    """Return a supplied schedule or wrap ``amp`` in a one-step schedule.
+    """Return the supplied schedule or create a one-step amplitude schedule.
 
-    Validate ordinary amplitudes before wrapping them so error messages refer
-    to ``amp``. Keep the supplied value in the schedule for recording in
-    ``call_params``. A schedule has its own units. If you give ``amp_units``
-    with a schedule, the two units must be the same.
+    Ordinary amplitudes are validated first so errors identify ``amp``.
+    The supplied value is retained in the schedule for recording in
+    ``call_params``. If ``amp_units`` is supplied with a schedule, it must
+    match the schedule's units.
     """
     if isinstance(amp, AmplitudeSchedule):
         if amp_units is not None and amplitude_units(amp_units) != amp.units:
@@ -497,17 +490,16 @@ async def multisweep(
             firmware-dependent usable NCO bandwidth.
         npoints_per_sweep: frequency points per sweep.
         amp: amplitude as a fraction of DAC full scale, or in dBm (see
-            *amp_units*), or an ``AmplitudeSchedule``. With a catalog, None
-            uses the bias amplitudes of the catalog. A scalar applies to all
-            members. A name mapping must include each member. Without a
+            *amp_units*), or an ``AmplitudeSchedule``. With a catalog, its
+            bias amplitudes are used if amp is None. A single value is applied
+            to all members. A name-to-amplitude dictionary must include each member. Without a
             catalog, give a scalar, a list with one value for each centre, a
             name mapping, or a schedule. A list is not permitted with a
             catalog. The macro checks the full schedule before the
             measurement starts.
-        amp_units: ``"normalized"`` or ``"dbm"``. None is ``"normalized"``.
-            The case of the letters is not important, so
-            ``crs.UNITS.DBM`` is correct. The macro converts a dBm amplitude
-            with the DAC scale that the board gives at the start. A schedule
+        amp_units: "normalized" or "dbm", case-insensitive. If None,
+            normalized units are used. Values in dBm are converted using
+            the DAC scale read at acquisition start. An ``AmplitudeSchedule``
             has its own units.
         nsamps: samples averaged per frequency point.
         sweep_direction: ``"upward"``, ``"downward"``, or a sequence of both
@@ -530,8 +522,9 @@ async def multisweep(
         sweep_callback: ``(record)`` after each completed direction of a step.
             The record holds ``step``, ``direction``, ``amplitudes``, ``factor``,
             ``completed``, ``total``, and ``data`` (``{name: entry}``).
-        save: save one file for the completed call, including all modules.
-            None uses ``store.autosave_enabled()``.
+        save: If True, one file is saved after all modules complete. If False,
+            it is not saved. If None, saving is controlled by
+            ``store.autosave_enabled()``.
         label: label appended to the filename when saving.
 
     Returns:
@@ -542,8 +535,8 @@ async def multisweep(
         original centre, amplitude, and direction. See
         :func:`rfmux.tuning.sweep_results.pack_multisweep` for the format.
 
-    A call that raises partway returns and saves nothing; ``sweep_callback``
-    receives each sweep as it completes.
+    If acquisition fails, no result is returned or saved. Completed sweep
+    sections are available through ``sweep_callback`` during acquisition.
 
     Raises:
         ValueError: invalid directions, module selection, centres, or
@@ -671,7 +664,7 @@ async def multisweep(
     module_id = crs.module[module].index()
 
     def packed(sweeps):
-        """This measurement, in the shape every sweep comes back in."""
+        """Return the measurement in the standard multisweep result format."""
         return pack_multisweep(
             sweeps,
             module_id=module_id,

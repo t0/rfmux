@@ -51,19 +51,11 @@ _STAGE_UNIT = {"warming": "blocks", "calibrating": "%"}
 
 
 def _build_with_progress(crs_obj, config, loop, module):
-    """The mock build in a worker thread, with a progress window on the
-    main thread showing where it is.
+    """Build the mock array in a worker thread and display progress.
 
-    The build is seconds at many tones: apply_mock_config (one RPC the
-    server reports on through get_build_progress) and then, when the
-    array was biased, the df calibration sweep, which the client drives
-    point by point.  The worker keeps the event loop alive, and the main
-    thread polls on *loop* (idle while the worker runs) to fill one bar
-    with the stages: generating alone, or generating, biasing, warming
-    and calibrating when the array is biased.
-
-    Returns ``(resonator_count, tuning)``, the rows
-    ``tasks.calibrate_df_mock`` gives.
+    The main thread polls build progress and processes Qt events. If automatic
+    biasing is enabled, df calibration is performed after generation, biasing,
+    and warm-up. Returns ``(resonator_count, tuning)``.
     """
     import threading
     import time

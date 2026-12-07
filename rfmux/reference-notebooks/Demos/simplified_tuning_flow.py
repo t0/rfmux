@@ -102,7 +102,7 @@ async def _connect(
 async def _acquire_noise(
     crs: rfmux.CRS, catalog: ResonatorCatalog, *, created_mock: bool,
 ) -> dict:
-    """Own only this demo's mock sender around the public measurement."""
+    """Measure noise, starting and stopping only the demo-owned mock sender."""
     started_mock_stream = False
     started = time.perf_counter()
     try:

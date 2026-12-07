@@ -1,7 +1,7 @@
 """Choose bias amplitudes, frequencies, and calibrations from measured sweeps.
 
 :func:`find_bias_points` stores a new catalog and findings in the input
-block's ``bias_report`` field. Read it with :meth:`BiasReport.from_dict` and
+module output's ``bias_report`` field. Read it with :meth:`BiasReport.from_dict` and
 check ``report.flagged`` before applying the catalog with ``crs.apply_bias``.
 
 The amplitude search selects the measured step below bifurcation. Frequency
@@ -89,12 +89,13 @@ MAX_SPIKE_SEPARATION = 2
 
 
 class BifurcationCheck(NamedTuple):
-    """A detector's verdict and the metrics used to reach it.
+    """Result of a bifurcation test, with the measured quantities and threshold.
 
-    ``metric`` maps quantity names to values; ``threshold`` is their comparison
-    threshold. See each detector for units and conditions. For ``"both"``,
-    metrics are normalized by each detector's threshold and ``parts`` retains
-    the original checks. ``diagnostics`` retains unscaled detector details.
+    ``metric`` contains the measured values, and ``threshold`` is the limit
+    used for comparison. Units and conditions are described by each test.
+    For ``"both"``, values are normalized by the corresponding test threshold,
+    and the original checks are stored in ``parts``. Unscaled details are
+    stored in ``diagnostics``.
     """
 
     method: str
@@ -105,7 +106,7 @@ class BifurcationCheck(NamedTuple):
     diagnostics: dict = {}  # unscaled detector details, including pair positions
 
     def to_dict(self) -> dict:
-        """Plain builtins only — files never contain these classes."""
+        """Return the result as plain Python values for saving."""
         return {
             "method": self.method,
             "bifurcated": bool(self.bifurcated),
@@ -157,7 +158,7 @@ class AmplitudeChoice(NamedTuple):
         return self.bifurcated_at is not None and self.bifurcated_at == self.amplitude
 
     def to_dict(self) -> dict:
-        """Plain builtins only — files never contain these classes."""
+        """Return the result as plain Python values for saving."""
         return {
             "iteration": int(self.iteration),
             "amplitude": float(self.amplitude),
@@ -339,49 +340,52 @@ def find_bias_points(
     save=None,
     label=None,
 ) -> None:
-    """Choose a bias point and calibration for each resonator in a multisweep.
+    """Choose bias points and calibrations from a multisweep measurement.
 
-    Reads the catalog recorded in the sweep, leaving it unchanged. Stores a
-    new catalog and findings in ``ms_module_output["bias_report"]``,
-    replacing any previous report. Each bias point carries the sweep it was
-    chosen from with that sweep's fits (the sweep is fitted here, in place,
-    if it has none), the power that sweep was measured at, and any concern.
-
-    ``report.flagged`` identifies a bifurcated lowest step, a drive with no
-    known bifurcation above it, or a frequency outside the requested distance
-    limit.
-    A prior bifurcation amplitude is retained when this run observes none.
-    Clear it with ``catalog.clear_bifurcations()`` before taking new sweeps.
+    The module output is modified in place: a new catalog and findings are
+    stored in ``ms_module_output["bias_report"]``, replacing any existing
+    report. The catalog saved with the measurement is not modified. Each new
+    bias point includes its calibration sweep section, fits, measured power,
+    and any concern. Sections without fits are fitted in place.
 
     Args:
-        ms_module_output: one module's multisweep output,
+        ms_module_output: Output of a multisweep measurement for one module:
             ``multisweep_output[crs.module[m].index()]``.
-        amplitude_method: ``"derivative"`` (default) works with one sweep
-            direction. ``"both"`` and ``"hysteresis"`` require both.
+        amplitude_method: Bifurcation test. ``"derivative"`` requires one
+            sweep direction; ``"both"`` and ``"hysteresis"`` require both.
         frequency_method: ``"iq_derivative"`` or ``"minimum"``; see
             :func:`find_bias_frequency`.
-        direction: sweep used for frequency and calibration. None prefers
-            ``"upward"``, otherwise uses the available direction. Amplitude
-            detection still uses all directions required by its method.
-        spike_prominence_factor: passed to :func:`bifurcated_by_derivative`.
-        noise_gate_factor: passed to :func:`bifurcated_by_derivative`.
-        max_discrepancy: passed to :func:`bifurcated_by_hysteresis`.
-        compare: passed to :func:`bifurcated_by_hysteresis`.
-        max_distance_hz: maximum allowed offset from the sweep centre. Beyond
-            it, use the centre and flag the finding. None imposes no limit.
-        max_distance_fraction: maximum allowed offset as a fraction of the
-            recorded sweep span. Mutually exclusive with ``max_distance_hz``.
-            Beyond it, use the centre and flag the finding. None imposes no
-            limit.
-        save: save the sweeps with the report, updating their existing file
-            or creating one. None uses ``store.autosave_enabled()``.
-        label: filename label for a first save; existing filenames are kept.
+        direction: Sweep direction for frequency selection and calibration.
+            If None, upward is used when available, otherwise the available
+            direction is used. All directions required by ``amplitude_method``
+            are used for bifurcation detection.
+        spike_prominence_factor: Passed to :func:`bifurcated_by_derivative`.
+        noise_gate_factor: Passed to :func:`bifurcated_by_derivative`.
+        max_discrepancy: Passed to :func:`bifurcated_by_hysteresis`.
+        compare: Passed to :func:`bifurcated_by_hysteresis`.
+        max_distance_hz: Maximum frequency offset from the section's recorded
+            centre, in Hz. If exceeded, the centre is used and the finding
+            is flagged. If None, this limit is not applied.
+        max_distance_fraction: Maximum offset as a fraction of the recorded
+            sweep span. Cannot be combined with ``max_distance_hz``. If
+            exceeded, the centre is used and the finding is flagged.
+            If None, this limit is not applied.
+        save: If True, the updated multisweep is saved. If False, it is not
+            saved. If None, saving is controlled by ``store.autosave_enabled()``.
+        label: Filename label when creating a file. Existing filenames are kept.
+
+    Notes:
+        ``report.flagged`` lists concerns about lowest-step bifurcation,
+        unknown bifurcation limits, and frequencies outside the distance limit.
+        If no bifurcation is detected, any previously recorded bifurcation
+        amplitude is retained. To discard it, use ``catalog.clear_bifurcations()``
+        before taking a new measurement.
 
     Raises:
-        TypeError: the input is a whole module container.
-        ValueError: a method or direction is invalid, required directions are
-            missing, or the result has no catalog.
-        KeyError: a catalog resonator has no sweep data.
+        TypeError: The input is a full measurement container.
+        ValueError: A method or direction is invalid, required directions are
+            missing, the result has no catalog, or distance limits conflict.
+        KeyError: A catalog resonator has no sweep data.
     """
     # Check shared settings once before analyzing individual resonators.
     _check_method("amplitude_method", amplitude_method, BIFURCATION_METHODS)
@@ -569,10 +573,9 @@ def _concern(
 
 
 def _too_far(measured_hz: float, centre_hz: float, max_distance_hz: float | None):
-    """Return whether the frequency exceeds the allowed offset from the centre.
+    """Return whether a frequency exceeds the allowed offset from the centre.
 
-    None disables the distance limit. Used for both frequency selection and
-    report flags.
+    If ``max_distance_hz`` is None, the result is False.
     """
     return max_distance_hz is not None and abs(measured_hz - centre_hz) > max_distance_hz
 
@@ -603,7 +606,7 @@ def _distance_limit_hz(
 
 
 def _check_method(argument: str, value: str, allowed: tuple[str, ...]) -> None:
-    """Refuse an unknown method by name, the same way for every dispatch."""
+    """Raise ValueError if a method name is not among the allowed values."""
     if value not in allowed:
         raise ValueError(
             f"Unknown {argument} {value!r}. Must be one of {allowed}."
@@ -624,25 +627,25 @@ def find_bias_amplitude(
 ) -> AmplitudeChoice:
     """Search one resonator's amplitude steps for the one to bias at.
 
-    Test steps in ascending amplitude, regardless of acquisition order.
-    Stop at the first step that shows bifurcation and select the step below it.
+    Steps are tested in ascending amplitude, regardless of acquisition order.
+    At the first detected bifurcation, the preceding amplitude step is selected.
 
-    If no step shows bifurcation, select the highest measured amplitude. This
-    does not establish the bifurcation limit. If the lowest step bifurcates,
-    select it and set :attr:`AmplitudeChoice.is_bifurcated_at_bias` to True.
+    If no bifurcation is detected, the highest measured amplitude is selected;
+    the bifurcation limit remains unknown. If bifurcation is detected at the
+    lowest step, that step is selected and
+    :attr:`AmplitudeChoice.is_bifurcated_at_bias` is True.
     :func:`find_bias_points` reports concerns for these fallback choices,
     unless a clean selected step is below a retained bifurcation amplitude.
 
     Args:
-        iterations: one resonator's sweeps, ``{iteration: {direction: entry}}``
-            — what
-            :func:`~rfmux.tuning.sweep_results.collect_amplitude_iterations_for`
-            returns. A single ``multisweep`` gives one amplitude step, which is
-            a legitimate thing to hand over.
+        iterations: One resonator's sweep sections, organized as
+            ``{iteration: {direction: entry}}``, as returned by
+            :func:`~rfmux.tuning.sweep_results.collect_amplitude_iterations_for`.
+            A single amplitude step is also accepted.
         method: which test, from :data:`BIFURCATION_METHODS`. The default,
             ``"derivative"``, detects jumps within each supplied sweep.
-            ``"both"`` runs the derivative and hysteresis tests and takes
-            either verdict, so it needs both sweep directions.
+            With ``"both"``, bifurcation is reported if either the derivative
+            or hysteresis test detects it. Both sweep directions are required.
         spike_prominence_factor: passed to :func:`bifurcated_by_derivative`.
         noise_gate_factor: passed to :func:`bifurcated_by_derivative`.
         max_discrepancy: passed to :func:`bifurcated_by_hysteresis`.
@@ -859,8 +862,8 @@ def bifurcated_by_either(
 ) -> BifurcationCheck:
     """Run both detectors and report bifurcation if either detects it.
 
-    Both sweep directions are required. This catches either kind of evidence,
-    but also accepts false positives from either detector.
+    Both sweep directions are required. A positive result from either test
+    is sufficient, including any false positive.
 
     Args:
         entries: one amplitude step with ``"upward"`` and ``"downward"``.
@@ -940,8 +943,9 @@ def _separation_in_magnitude(
 ) -> np.ndarray:
     """Return pointwise magnitude differences in upward-sweep dip depths.
 
-    Interpolate magnitudes so phase differences do not affect the result.
-    Divide by the upward trace's maximum minus minimum magnitude.
+    Magnitudes are interpolated before comparison, so phase differences do
+    not affect the result. Differences are divided by the upward section's
+    maximum minus minimum magnitude.
     """
     up, down = np.abs(z_up), np.abs(z_down)
     on_up = np.interp(f_up, f_down, down)
@@ -966,7 +970,7 @@ def _noise_floor(values: np.ndarray) -> float:
     """Estimate Gaussian-equivalent noise with median absolute deviation × 1.4826.
 
     This limits the influence of jump outliers on the noise estimate.
-    A constant trace returns zero, disabling the noise gate for that trace.
+    For constant data, the estimate is zero and the noise gate is disabled.
     """
     return float(np.median(np.abs(values - np.median(values))) * 1.4826)
 
@@ -1049,13 +1053,13 @@ def normalized_arc_speed(entry: Mapping) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _frequency_by_iq_derivative(entry: Mapping) -> float:
-    """The frequency of maximum IQ arc-length speed."""
+    """Return the measured frequency with the greatest IQ arc speed."""
     frequencies, speed = iq_arc_speed(entry)
     return float(frequencies[int(np.argmax(speed))])
 
 
 def _frequency_by_minimum(entry: Mapping) -> float:
-    """The frequency of minimum |S21|."""
+    """Return the measured frequency with the lowest IQ magnitude."""
     frequencies, iq = _sorted_trace(entry, "iq_counts")
     if len(frequencies) < 1:
         raise ValueError("This sweep has no points, so it has no minimum.")
@@ -1066,24 +1070,20 @@ def _frequency_by_minimum(entry: Mapping) -> float:
 
 
 def iq_derivative_splines(frequencies: np.ndarray, iq: np.ndarray):
-    """Cubic splines through I(f) and Q(f), differentiated.
+    """Return derivatives of cubic splines fitted to I and Q.
 
-    The building block under both the arc-length speed and the calibration, so
-    that the frequency a bias point is placed at and the derivatives read off
-    it come from one interpolation rather than two.
+    The same interpolation is used for bias-frequency selection and calibration.
 
     Args:
-        frequencies: Hz. Sorted internally, so a downward sweep is fine.
-        iq: the complex trace, in whatever units the answer should be per-hertz
-            in.
+        frequencies: Frequencies in Hz. Samples are sorted before fitting.
+        iq: Complex IQ data. Derivatives are in the input units per Hz.
 
     Returns:
-        tuple: ``(dI_df, dQ_df)``, each callable at a frequency or an array of
-        them.
+        tuple: ``(dI_df, dQ_df)``, each callable at a frequency or array of
+        frequencies.
 
     Raises:
-        ValueError: for fewer than four points, or repeated frequencies —
-            either way there is no cubic spline to fit.
+        ValueError: There are fewer than four points or repeated frequencies.
     """
     order = np.argsort(frequencies)
     frequencies = np.asarray(frequencies, dtype=float)[order]
@@ -1107,9 +1107,11 @@ def iq_derivative_splines(frequencies: np.ndarray, iq: np.ndarray):
 
 
 def calibrated_at(entry: Mapping, bias: BiasPoint) -> BiasPoint:
-    """Return *bias* with calibration data from *entry* at its frequency:
-    the IQ slope (``dI_df``, ``dQ_df``), the sweep itself with its fits, and the power it
-    was measured at. The sweep is fitted here, in place, if it has no fits.
+    """Return a copy of the bias point with calibration from a sweep section.
+
+    The IQ derivatives are evaluated at the bias frequency. The returned
+    point includes the section's measured power and calibration data.
+    If the section has no fits, it is fitted in place.
     """
     if not entry.get("fits"):
         with _suppress_optimizer_warnings():
@@ -1141,11 +1143,11 @@ def iq_derivatives_at(entry: Mapping, frequency_hz: float) -> tuple[float, float
 
 
 def _stored_sweep(entry: Mapping) -> dict:
-    """Keep the calibration trace and context listed in ``BiasPoint.BIAS_SWEEP_KEYS``.
+    """Return the calibration data listed in ``BiasPoint.BIAS_SWEEP_KEYS``.
 
-    Arrays are shared with the input, so a report saved alongside its sweeps
-    can reuse them through pickle's memoization. The fits are copied: a later
-    refit of the sweep must not change the bias point's.
+    Arrays are shared with the input so they need only be stored once when
+    the report and measurement are saved together. Fits are copied so that
+    refitting the section does not change the bias point's stored fits.
     """
     sweep = {k: entry[k] for k in BiasPoint.BIAS_SWEEP_KEYS if k in entry}
     if "fits" in sweep:
@@ -1185,7 +1187,7 @@ def _catalog_swept(ms_module_output) -> ResonatorCatalog:
 
 
 def _directions(entries: Mapping[str, dict]) -> list[dict]:
-    """The sweeps of one amplitude step, upward first when it is there."""
+    """Return the sweep sections for one amplitude step, with upward first."""
     return [
         entries[d]
         for d in sorted(entries, key=lambda d: (d != PREFERRED_DIRECTION, d))

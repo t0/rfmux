@@ -14,7 +14,7 @@ Fits are read from each sweep entry's ``fits`` dict::
     q_summary["Qr"]["median"]
 
 Skewed and nonlinear models use magnitude versus frequency; circle fits use
-IQ counts. Failed fits show their measured data and failure reason. Each call
+IQ counts. For failed fits, the measured data and failure reason are displayed. Each call
 plots one sweep direction. Style is applied per figure; ``batchlen=None``
 puts all resonators in one figure. Titles use the saved filename.
 Magnitude panels default to drive-referenced dB; normalize=False shows received
@@ -22,7 +22,7 @@ dBm. Circle fits stay in raw IQ counts. For skewed fits made with
 fit_sweeps(normalize=False), the stored normalization metadata selects the scale.
 The histogram figure shows accepted skewed or nonlinear fits: resonant
 frequency coloured by Qr, then log-scale Qr, Qc and Qi distributions.
-Nonlinear fits add a linear histogram of a.
+Nonlinear fits add a logarithmic histogram of positive ``a`` values.
 """
 
 import textwrap
@@ -167,7 +167,7 @@ def _as_list(value):
 
 def _collect(ms_module_output: dict, names, iterations, direction: str,
              at_bias: bool = False) -> dict:
-    """Select sweeps as {name: {step: sweep}}."""
+    """Return selected sweep sections as ``{name: {step: section}}``."""
     if "results" not in ms_module_output:
         raise TypeError("Pass one module's multisweep output.")
     if names is None:
@@ -214,16 +214,16 @@ def plot_fit_histograms(
 ) -> dict[str, dict]:
     """Plot fitted frequencies and parameter distributions for one module.
 
-    iterations and directions accept one value, several, or None for all.
-    Use spread="percentile" and percentiles=(low, high) for a percentile
-    interval instead of standard deviation. x_limits sets the shared Q range
-    for Q histograms and the Qr colour scale. Nonlinear fits also plot positive
-    a values up to 1 on a log axis. Only accepted fits are plotted.
-    Return full-precision median and spread for each plotted parameter, with
-    spread_kind ("stddev" or "percentile"), n, and total accepted fits before
-    axis limits.
-    A percentile spread uses the requested percentile ranks. Median and
-    spread are None if n=0.
+    ``iterations`` and ``directions`` accept one value, multiple values, or
+    None for all. Only accepted fits are plotted. ``x_limits`` sets the shared
+    Q histogram range and Qr colour scale. Positive nonlinear ``a`` values
+    up to 1 are plotted on a logarithmic axis.
+
+    The returned dictionary contains each parameter's median, spread,
+    ``spread_kind``, plotted count ``n``, and total accepted fit count before
+    axis limits. By default, spread is the standard deviation. With
+    ``spread="percentile"``, it is the interval at the requested
+    ``percentiles``. Median and spread are None when no valid values remain.
     """
     rows = collect_fit_params(
         ms_module_output, model, iterations=iterations, directions=directions,
@@ -316,13 +316,15 @@ def plot_fit_panels(
 ) -> None:
     """Overlay measured points and fitted curves, one resonator per panel.
 
-    Select names and iterations with a scalar or list. batchlen=None draws
-    one figure. at_bias selects each resonator's nearest measured step to its
-    acquisition catalog bias amplitude; other filters still apply.
-    Magnitude uses drive-referenced dB, or received dBm with
-    normalize=False. Circle fits always use counts, ignoring normalize.
-    skewed_normalized supplies the convention for fits without metadata;
-    stored normalization metadata takes precedence.
+    Names and iterations accept one value or a list. If ``batchlen`` is None,
+    all resonators are plotted in one figure. With ``at_bias=True``, the step
+    closest to each resonator's recorded catalog bias amplitude is selected.
+    Only sections matching the other supplied filters are included.
+
+    Magnitudes are displayed relative to drive power in dB, or as received
+    power in dBm if ``normalize=False``. Circle fits are always shown in counts.
+    For skewed fits without normalization metadata, ``skewed_normalized``
+    specifies the convention; stored metadata takes precedence.
     """
     if model not in ("skewed", "nonlinear", "circle"):
         raise ValueError("model must be 'skewed', 'nonlinear' or 'circle'")

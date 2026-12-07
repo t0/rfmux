@@ -10,24 +10,10 @@ from ...tuning import store
 
 
 class NetworkAnalysisExportMixin:
-    """
-    Mixin providing save and cable-delay logic for NetworkAnalysisWindow.
-    
-    This mixin is designed to be included in the NetworkAnalysisWindow class to add
-    capabilities for saving data and managing cable delay configuration. It assumes
-    the host class provides various properties and UI elements related to network analysis.
-    
-    Requirements from the host class:
-    - netanal_traces: module -> the trace take_netanal measured
-    - netanal_container: the module's output, keyed by module identifier
-    - current_params: Dictionary of current analysis parameters
-    - resonance_searches: module -> the ResonanceSearch that names its resonances
-    - plots: Dictionary of plot information per module
-    - module_cable_lengths: Dictionary of cable lengths per module
-    - cable_length_spin: QDoubleSpinBox for cable length adjustment
-    - tabs: QTabWidget containing module tabs
-    - module: the one module this Periscope controls
-    - take_multisweep_btn: QPushButton for taking multisweep
+    """Saving, cable-delay adjustment, and multisweep launch actions for a panel.
+
+    The host panel supplies measurement containers and traces, resonance
+    searches, plots, cable-length controls, and the session module.
     """
 
     #
@@ -35,12 +21,9 @@ class NetworkAnalysisExportMixin:
     #
 
     def save_netanal(self) -> Optional[Path]:
-        """Write the measurement through ``store``, and return where it went.
+        """Save the network-analysis container through ``store`` and return its path.
 
-        Keyed by module identifier the way a driver's return is, so it opens
-        in a notebook with ``store.load``. Saving the same panel twice
-        overwrites the same file: the container carries the path it was written
-        to.
+        Subsequent saves update the same file using its recorded metadata.
         """
         if not self.netanal_container:
             return None
@@ -50,7 +33,7 @@ class NetworkAnalysisExportMixin:
         return path
 
     def _save_netanal_action(self) -> None:
-        """The Save button: write the file, say where, and dialog only on failure."""
+        """Save the measurement and show its path, or a dialog if saving fails."""
         try:
             path = self.save_netanal()
         except Exception as e:
@@ -62,18 +45,7 @@ class NetworkAnalysisExportMixin:
               else "[Netanal] Nothing measured yet, so nothing to save.")
 
     def _unwrap_cable_delay_action(self) -> None:
-        """
-        Fit the phase data of the first curve in the active module's plot,
-        calculate the corresponding cable length, update the phase curves,
-        and adjust the cable length spinner.
-        
-        This method:
-        1. Gets the active module and its data
-        2. Fits the cable delay using phase information
-        3. Calculates a new cable length
-        4. Updates the phase plots with adjusted phase values
-        5. Updates the cable length spinner
-        """
+        """Fit cable delay, update phase plots, and display the fitted cable length."""
         # Get the active module
         active_module = self._get_active_module()
         if active_module is None:
@@ -100,11 +72,11 @@ class NetworkAnalysisExportMixin:
         self.cable_length_spin.blockSignals(False)
 
     def _get_active_module(self) -> Optional[int]:
-        """This panel's module. One Periscope controls one."""
+        """Return the panel's module number."""
         return self.module
 
     def _sweep_for_cable_delay(self, active_module: int) -> Optional[dict]:
-        """The module's sweep, which the delay fit runs on."""
+        """Return the module's measurement data for cable-delay fitting."""
         trace = self.netanal_traces.get(active_module)
         if trace is None:
             QtWidgets.QMessageBox.information(
@@ -228,13 +200,9 @@ class NetworkAnalysisExportMixin:
     #
 
     def _show_multisweep_dialog(self) -> None:
-        """
-        Show the dialog to configure and run multisweep analysis.
-        
-        This method:
-        1. Names the active module's resonances into a ResonatorCatalog
-        2. Sets up the multisweep dialog with appropriate parameters
-        3. Launches the multisweep analysis if the user accepts the dialog
+        """Configure a multisweep using a catalog of the accepted resonances.
+
+        The measurement is launched if the dialog is accepted.
         """
         # Get active module
         active_module = self._get_active_module()

@@ -1110,19 +1110,9 @@ grid. This tab needs a selected bias step to display its curves.
             self.pool.start(task)
 
     def _fetch_dac_scales_for_dialog(self, dialog) -> None:
-        """
-        Fetch DAC scales asynchronously and connect results to dialog update slots.
-        
-        This helper method encapsulates the common pattern of creating a DACScaleFetcher,
-        connecting its signals to update both the dialog and the Periscope instance's
-        dac_scales attribute.
-        
-        IMPORTANT: Stores the fetcher as an instance variable to prevent garbage collection
-        while the thread is still running.
-        
-        Args:
-            dialog: A dialog instance with a dac_scales dict and an
-                    _update_dac_scale_info() method.
+        """Fetch DAC scales asynchronously and update the dialog and cached values.
+
+        The fetcher is retained on this instance until the worker finishes.
         """
         if self.crs is None:
             return
@@ -1249,13 +1239,7 @@ grid. This tab needs a selected bias step to display its curves.
 
 
     def _load_network_analysis(self, container: dict):
-        """
-        Show a saved network analysis in a docked panel.
-
-        Args:
-            container (dict): what take_netanal returned, as store.load read it
-                back: one output per module, keyed by module identifier.
-        """
+        """Display a saved network-analysis container in a docked panel."""
         try:
             # Allow loading without CRS in offline mode
             if self.crs is None and self.host != "OFFLINE":
@@ -1319,19 +1303,7 @@ grid. This tab needs a selected bias step to display its curves.
                 self, "Load Error", f"Could not open the network analysis:\n{e}")
 
     def _handle_analysis_completed(self, module_param: int, container: dict, window_id: str):
-        """
-        Handle the completion of a network analysis sweep for a specific module.
-
-        This method is called when a `NetworkAnalysisTask` signals completion.
-        It hands the panel the container take_netanal returned and marks the
-        module's analysis as complete.
-
-        Args:
-            module_param (int): The module index for which the analysis completed.
-            container (dict): What take_netanal returned, keyed by module identifier.
-            window_id (str): The unique identifier of the `NetworkAnalysisWindow`
-                             associated with this analysis.
-        """
+        """Display a module's completed network analysis and update its status."""
         try:
             if window_id not in self.netanal_windows: return
             window_data = self.netanal_windows[window_id]
@@ -1567,13 +1539,7 @@ grid. This tab needs a selected bias step to display its curves.
         QtWidgets.QMessageBox.critical(self, "Network Analysis Error", error_msg)
     
     def _save_netanal_to_session(self, panel, modules: list):
-        """Save a finished network analysis into the session folder.
-
-        The panel writes the container through ``store``, which puts it in the
-        session folder because the session manager is what set store's output
-        directory. The session manager is told the file exists so the browser
-        shows it.
-        """
+        """Save the network analysis and register its file in the session browser."""
         if not self.session_manager.is_active or not self.session_manager.auto_export_enabled:
             return
 
@@ -1590,13 +1556,7 @@ grid. This tab needs a selected bias step to display its curves.
         print(f"[Session] Saved network analysis: {path.name}")
 
     def _save_multisweep_to_session(self, panel, module: int):
-        """Save a finished multisweep into the session folder.
-
-        The panel writes the container through ``store``, which puts it in the
-        session folder because the session manager is what set store's output
-        directory. The session manager is told the file exists so the browser
-        shows it.
-        """
+        """Save the multisweep and register its file in the session browser."""
         if not self.session_manager.is_active or not self.session_manager.auto_export_enabled:
             return
         try:
@@ -1685,8 +1645,7 @@ grid. This tab needs a selected bias step to display its curves.
         self._build_layout()
     
     def _df_calibration_measurement(self, module: int):
-        """The coroutine the startup worker runs, or None when there is
-        nothing to measure (a board, or no CRS)."""
+        """Return the mock startup-calibration coroutine, or None if not applicable."""
         crs = getattr(self, "crs", None)
         if crs is None or not getattr(self, "is_mock_mode", False):
             return None
@@ -1731,21 +1690,19 @@ grid. This tab needs a selected bias step to display its curves.
             "with the bias: run a multisweep, then Find Bias and Apply Bias.")
 
     def _df_units_available(self) -> bool:
-        """Whether every channel on screen carries a df calibration.
+        """Return whether every displayed channel has a df calibration.
 
-        All or nothing.  The conversion is per channel but the axis label
-        is per row, so a row holding one calibrated channel and one
-        without draws hertz and counts on the same axis under a single
-        label.  Offering the units only when nothing is missing keeps
-        that from arising at all.
+        A shared axis label requires all channels on the axis to use the same units.
         """
         calibrations = self.df_calibrations.get(self.module) or {}
         channels = getattr(self, "all_chs", None)
         return bool(channels) and all(ch in calibrations for ch in channels)
 
     def _update_df_units_enabled(self, *, rebuild: bool = True) -> None:
-        """Offer df units exactly when they can be drawn, and step out of
-        them when the calibration they were drawn from is gone."""
+        """Enable df units only when all displayed channels are calibrated.
+
+        If calibration becomes unavailable in df mode, switch to counts.
+        """
         if not hasattr(self, "rb_df_units"):
             return          # called from __init__, before the controls exist
         available = self._df_units_available()
@@ -1760,10 +1717,11 @@ grid. This tab needs a selected bias step to display its curves.
             self._build_layout()
 
     def _handle_tuning_ready(self, module: int, tuning: Dict[int, dict]):
-        """Hold a module's tuning rows, from Apply Bias, the mock startup
-        measurement, or a loaded session: {readout channel: row}.  The
-        plots convert with the df calibration of every row that has one,
-        and offer df units once every channel on screen has one."""
+        """Store a module's tuning rows and update available display units.
+
+        Rows are keyed by readout channel. The df option is enabled when every
+        displayed channel has a calibration.
+        """
         self.tuning[module] = tuning
         self.df_calibrations[module] = {
             ch: row["df_calibration"] for ch, row in tuning.items()
@@ -2394,11 +2352,9 @@ grid. This tab needs a selected bias step to display its curves.
                                      5000)
 
     def _start_new_session(self):
-        """
-        Start a new session.
-        
-        Asks for the session folder name; the location comes from the
-        remembered session root, and is only asked for if there is none.
+        """Create a session using a chosen name and the saved session root.
+
+        The root folder is requested only if none has been saved.
         """
         base_path = session_root(self)
         if not base_path:

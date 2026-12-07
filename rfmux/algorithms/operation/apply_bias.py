@@ -55,13 +55,12 @@ def _describe_problem(nco_hz: float, unreachable: list, bandwidth_hz: float) -> 
 
 
 def _at_measured_power(catalog: ResonatorCatalog, setting_dbm, module: int):
-    """A copy of *catalog* whose amplitudes give each bias point the power it
-    was measured at, under this DAC setting, and the ``(name, old, new)``
-    amplitude of every point that had to change.
+    """Copy a catalog and adjust amplitudes to preserve measured output power.
 
-    A point without a measured power, or a board that reports no DAC scale,
-    keeps its amplitude. The calibration is kept: the resonator sees the same
-    power it was calibrated at.
+    Returns the copied catalog and ``(name, old, new)`` amplitude records for
+    changed points. If measured power or the DAC scale is unavailable, the
+    amplitude is unchanged. Calibration is retained because the output power
+    is preserved.
     """
     applied = catalog.copy()
     if setting_dbm is None:
@@ -91,7 +90,7 @@ def _at_measured_power(catalog: ResonatorCatalog, setting_dbm, module: int):
 
 
 def _warn_recomputed(moved, catalog, setting_dbm, module) -> None:
-    """Say which amplitudes were recomputed, and from which DAC setting."""
+    """Warn that amplitudes were recalculated for the current DAC scale."""
     name, old, new = moved[0]
     power = catalog[name].bias.bias_power_dbm
     measured_at = power - 20 * math.log10(old) + BALUN_LOSS_DB
@@ -120,9 +119,9 @@ async def apply_bias(
     r1.7.0 and v1.8.0-2ghz-rc2 allow 2 GHz around the NCO; other versions
     allow 500 MHz.
 
-    A bias point carrying the power it was measured at keeps that power: if
-    the module's DAC scale has changed since, its amplitude is recomputed for
-    the present scale, with a warning saying so.
+    If a bias point has a recorded measurement power, that power is preserved.
+    If the module's DAC scale has changed, the amplitude is recalculated for
+    the current scale and a warning is issued.
 
     The applied catalog is saved as a ``bias_catalog`` file holding the NCO
     and the DAC scale setting read back from the board, and listed in the
@@ -134,8 +133,8 @@ async def apply_bias(
         allow_nco_reset: if True, move an unreachable or off-grid NCO to the
             catalog's grid-aligned midpoint. A usable NCO is left unchanged.
             Moving the NCO also shifts tones on channels outside the catalog.
-        save: save the bias_catalog file. None uses
-            ``store.autosave_enabled()``.
+        save: If True, a bias_catalog file is saved. If False, it is not saved.
+            If None, saving is controlled by ``store.autosave_enabled()``.
         label: label appended to the filename when saving.
 
     Returns:
@@ -144,8 +143,8 @@ async def apply_bias(
     Raises:
         ValueError: the catalog is empty, spans more than
             the firmware-dependent usable bandwidth, needs a forbidden NCO
-            reset, or holds a power above the DAC scale's full scale. No settings have been
-            programmed in these cases.
+            reset, or requires power above the DAC full scale. No settings
+            are programmed in these cases.
         RuntimeError: the NCO readback remains unreachable or off-grid after
             a reset. The NCO has moved, but no tones have been applied.
     """

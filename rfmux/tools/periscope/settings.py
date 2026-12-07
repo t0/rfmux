@@ -166,15 +166,10 @@ def set_font_scale(scale: float) -> None:
 # ─────────────────────────────────────────────────────────────────
 
 def get_session_root() -> str:
-    """
-    Get the folder new session folders are created in.
+    """Return the folder used for new sessions, or an empty string if unset.
 
-    Empty until the user has chosen one, which is what makes Periscope ask
-    on first start.  An install predating this setting falls back to the
-    directory its session dialogs last visited, so it is not asked again.
-
-    Returns:
-        str: Directory path or empty string
+    The previous session-dialog directory is used as a fallback for older
+    settings. An empty result prompts folder selection at startup.
     """
     settings = _get_settings()
     return (settings.value(KEY_SESSION_ROOT, "")
@@ -438,16 +433,10 @@ def get_material_properties(name: str) -> dict:
 # ─────────────────────────────────────────────────────────────────
 
 def get_find_resonances_parameters() -> dict:
-    """The saved keyword arguments for the resonance finder.
+    """Return saved resonance-search arguments, or an empty dictionary.
 
-    JSON rather than one key per argument, so ``None`` -- which several of
-    them use to mean "no limit" -- survives the round trip, and so adding an
-    argument needs no new key here.
-
-    Returns:
-        dict: the arguments last saved, empty if none ever were. Only the
-        arguments present are returned; the panel fills the rest from the
-        library's own defaults.
+    JSON preserves None values. Missing arguments are filled from library
+    defaults by the settings panel.
     """
     import json
     json_str = _get_settings().value(KEY_FIND_RESONANCES, "{}")
@@ -469,14 +458,10 @@ def set_find_resonances_parameters(parameters: dict) -> None:
 # ─────────────────────────────────────────────────────────────────
 
 def get_fit_parameters() -> dict:
-    """The saved fit settings: which models, and which amplitudes.
+    """Return saved fit settings, or an empty dictionary.
 
-    JSON, as for the resonance finder, so ``None`` -- which the amplitude
-    choice uses to mean "all of them" -- survives the round trip.
-
-    Returns:
-        dict: what was last saved, empty if nothing ever was. The panel fills
-        anything absent from the fitters' own defaults.
+    JSON preserves None values. Missing settings are filled from library
+    defaults by the panel.
     """
     import json
     json_str = _get_settings().value(KEY_FIT_SWEEPS, "{}")
@@ -494,17 +479,10 @@ def set_fit_parameters(parameters: dict) -> None:
 
 
 def get_fit_display(name: str = "fits") -> dict:
-    """What a tab showing fits was last showing: which model, which amplitude.
+    """Return the saved model and amplitude selections for a named tab.
 
-    JSON, as for the fit settings, so ``None`` -- which the amplitude choice
-    uses to mean "all of them" -- survives the round trip.
-
-    Args:
-        name: which tab's choice, since more than one draws fits and they are
-            chosen independently.
-
-    Returns:
-        dict: what was last saved, empty if nothing ever was.
+    An empty dictionary is returned if no choices have been saved. JSON is
+    used to preserve None values.
     """
     import json
     try:
@@ -525,14 +503,10 @@ def set_fit_display(display: dict, name: str = "fits") -> None:
 # ─────────────────────────────────────────────────────────────────
 
 def get_bias_parameters() -> dict:
-    """The saved bias-finding settings.
+    """Return saved bias-finding settings, or an empty dictionary.
 
-    JSON, as for the resonance finder, so ``None`` -- which the direction and
-    the distance guard both use -- survives the round trip.
-
-    Returns:
-        dict: what was last saved, empty if nothing ever was. The panel fills
-        anything absent from ``find_bias_points``' own defaults.
+    JSON preserves None values. Missing settings are filled from
+    ``find_bias_points`` defaults by the panel.
     """
     import json
     json_str = _get_settings().value(KEY_FIND_BIAS, "{}")
@@ -554,16 +528,7 @@ def set_bias_parameters(parameters: dict) -> None:
 # ─────────────────────────────────────────────────────────────────
 
 def get_window_geometry():
-    """The main window's saved position and size.
-
-    Qt's own opaque ``saveGeometry()`` blob, so the window comes back on the
-    screen it was closed on. A geometry that no longer fits -- the laptop
-    alone after a session on the big monitor -- is shrunk onto the available
-    screen by ``restoreGeometry`` rather than rejected.
-
-    Returns:
-        QByteArray or None if the window has never been closed.
-    """
+    """Return the main window's saved Qt geometry, or None if unavailable."""
     value = _get_settings().value(KEY_WINDOW_GEOMETRY)
     return value if isinstance(value, QByteArray) and not value.isEmpty() else None
 
@@ -578,15 +543,11 @@ def set_window_geometry(data) -> None:
 # ─────────────────────────────────────────────────────────────────
 
 def get_dialog_fields(name: str) -> dict:
-    """What the user last entered in the dialog called ``name``.
+    """Return saved values keyed by dialog attribute name.
 
-    JSON, as for the parameter stores above, so ``None`` survives the round
-    trip and a dialog growing a field needs no new key here.
-
-    Returns:
-        dict: attribute name -> value, empty if the dialog has never been
-        accepted. Only the fields present are returned; the dialog keeps its
-        own default for the rest.
+    Only saved fields are included; other fields retain their dialog defaults.
+    JSON preserves None values. An empty dictionary is returned for a dialog
+    that has not been accepted.
     """
     import json
     json_str = _get_settings().value(KEY_DIALOG_FIELDS % name, "{}")

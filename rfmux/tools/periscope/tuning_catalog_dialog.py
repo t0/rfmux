@@ -1,8 +1,8 @@
-"""The Tuning Catalog window: the catalog of a multisweep panel as a table.
+"""Edit a copy of the multisweep panel's resonator catalog in a table.
 
-The window edits a copy of the catalog. Apply gives the copy to the panel;
-Close discards it. The collision cut and the re-sweep without some
-resonators are in the same window.
+Apply transfers the edited catalog to the panel. Close discards unapplied
+edits. The window also provides nearby-resonance checks and filtered
+remeasurement.
 """
 
 from __future__ import annotations
@@ -78,14 +78,13 @@ def _text(value, fmt: str) -> str:
 
 
 def _fit_params(bias, model: str) -> dict:
-    """The parameters of the *model* fit of the bias sweep, or {}. Only Find
-    Bias sets a bias sweep, so a catalog before Find Bias has no fits."""
+    """Return stored fit parameters from the calibration section, or an empty dict."""
     fits = (bias.bias_sweep or {}).get("fits") or {}
     return (fits.get(model) or {}).get("params") or {}
 
 
 class TuningCatalogDialog(QtWidgets.QDialog):
-    """The catalog of the panel as a table that you can edit."""
+    """Editable catalog table for the multisweep panel."""
 
     run_requested = QtCore.pyqtSignal()           # Run Collision Cut
     remove_requested = QtCore.pyqtSignal(list)    # names to remove and re-sweep
@@ -206,7 +205,7 @@ class TuningCatalogDialog(QtWidgets.QDialog):
         return collision
 
     def set_measurement(self, block: dict) -> None:
-        """Offer the steps and directions of *block* to the collision cut."""
+        """Populate collision-check choices from measured steps and directions."""
         self.status.clear()
         self.iteration.clear()
         self.iteration.addItem("All amplitudes", None)
@@ -219,8 +218,7 @@ class TuningCatalogDialog(QtWidgets.QDialog):
             self.direction.addItem(direction, direction)
 
     def get_parameters(self) -> dict:
-        """The arguments of the collision cut. Raise ValueError if a field is
-        not correct."""
+        """Return collision-check arguments, raising ValueError for invalid fields."""
         separation = float(self.separation.text()) * 1e3
         prominence = float(self.prominence.text())
         spacing = float(self.spacing.text()) * 1e3
@@ -240,7 +238,7 @@ class TuningCatalogDialog(QtWidgets.QDialog):
 
     def set_catalog(self, catalog: ResonatorCatalog | None, dac_scale_dbm,
                     read_only: bool = False) -> None:
-        """Show a copy of *catalog*. Edits that were not applied go."""
+        """Display a copy of the catalog, discarding unapplied edits."""
         self._catalog = None if catalog is None else catalog.copy()
         self._dac_scale = dac_scale_dbm
         self._read_only = read_only
@@ -250,7 +248,7 @@ class TuningCatalogDialog(QtWidgets.QDialog):
         self._fill()
 
     def catalog(self) -> ResonatorCatalog | None:
-        """The edited copy."""
+        """Return the edited catalog copy."""
         return self._catalog
 
     def _fill(self) -> None:
@@ -328,7 +326,7 @@ class TuningCatalogDialog(QtWidgets.QDialog):
             self.table.setItem(row, column, item)
 
     def _edited(self, item: QtWidgets.QTableWidgetItem) -> None:
-        """Put a typed value into the copy, or refuse it."""
+        """Validate a typed value and update the catalog copy."""
         if self._filling or self._catalog is None:
             return
         name = item.data(QtCore.Qt.ItemDataRole.UserRole + 1)
@@ -449,8 +447,7 @@ class TuningCatalogDialog(QtWidgets.QDialog):
 
 
 class _Item(QtWidgets.QTableWidgetItem):
-    """A cell that sorts by its value, not its text. Cells with no value go
-    last."""
+    """Table cell sorted by its underlying value, with missing values last."""
 
     def __init__(self, text: str, value):
         super().__init__(text)

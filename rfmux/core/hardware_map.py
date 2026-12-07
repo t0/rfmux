@@ -508,18 +508,12 @@ def HardwareMap(uri="sqlite:///:memory:", echo=False, data=None, *args, **kwargs
 
 
 def warm_for_threads(crs) -> None:
-    """Load *crs*'s modules now, so another thread can read them later.
+    """Load module relationships before using the board from worker threads.
 
-    The map is one in-memory SQLite database, opened on whichever thread called
-    :func:`HardwareMap`, and SQLite refuses that connection to any other thread.
-    A caller that drives measurements from worker threads therefore has to
-    resolve every ORM attribute those measurements touch before handing the
-    board over: the drivers name their output block with
-    ``crs.module[m].index()``, and the loaded collection is cached on the
-    instance, so afterwards no query fires and no connection is shared.
-
-    Call it once, on the thread that opened the map, after ``resolve()``.
-    Committing the session afterwards expires these attributes and undoes it.
+    Call this on the thread that opened the hardware map, after ``resolve()``.
+    The loaded ORM attributes are cached so worker access does not query the
+    SQLite connection owned by the original thread. Committing the session
+    expires those attributes; they must then be loaded again.
     """
     for module in crs.module.values():
         module.index()

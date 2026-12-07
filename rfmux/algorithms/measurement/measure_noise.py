@@ -1,4 +1,4 @@
-"""Noise from configured tones, without applying a bias or owning a sender."""
+"""Measure noise from configured tones using an existing slow UDP stream."""
 
 from __future__ import annotations
 
@@ -77,23 +77,25 @@ async def measure_noise(
     save: bool | None = None,
     label: str | None = None,
 ) -> dict:
-    """Measure one module's configured tones; optionally save a noise container.
+    """Measure noise from one module's configured tones and optionally save it.
 
-    Requires a running slow UDP stream and valid board timestamps. Default
-    decimation preserves stream settings. A *different* explicit decimation
-    selects this module alone, with short packets below stage 3 and long
-    packets otherwise; that configuration remains in effect. No sender or
-    tone programming is started, stopped or restored.
+    A running slow UDP stream and valid board timestamps are required. If
+    ``decimation`` is None or matches the current setting, stream settings
+    are unchanged. Otherwise, streaming is configured for this module alone,
+    with short packets below stage 3 and long packets at higher stages.
+    That configuration remains in effect after measurement. Stream senders
+    and tone settings are not changed by this function.
 
-    Results contain shared stream axes and named resonator records with the
-    measured bias point, native complex IQ and unchanged helper spectra.
-    PFB spectral axes remain with each resonator because droop correction can
-    give channels different axes. TOD is in volts for absolute reference and
-    counts for relative reference. Relative spectra retain the helpers'
-    carrier-power bin exception, recorded in the results info.
-    Calibrated streams also carry the complex ``df_hz`` timestream and
-    ``psd_df`` / ``psd_dissipation`` in Hz²/Hz. Native IQ and helper spectra
-    remain unchanged.
+    Results contain stream frequency axes and named resonator records with
+    measured bias settings, complex IQ data, and spectra. PFB frequency axes
+    are stored per resonator because the axes may differ after droop
+    correction. Timestreams are in volts for absolute reference and counts
+    for relative reference. For relative spectra, the carrier bin represents
+    power rather than power density; this is recorded in the result metadata.
+
+    For calibrated streams, ``df_hz`` contains the complex frequency-shift
+    and dissipation timestream in Hz. ``psd_df`` and ``psd_dissipation`` are
+    in Hz²/Hz. Native IQ data and spectra are retained.
     """
     requested_module = module
     if catalog is not None:

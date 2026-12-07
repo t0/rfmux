@@ -28,9 +28,9 @@ def separate_iq_fft_to_i_and_q_linear(freqs, iqfft, fs, U):
     ``fs`` is the sample rate in Hz, and ``U`` is ``sum(window**2)``.
     Return ``(psdfreq, psd_i, psd_q)`` with PSDs in W/Hz.
 
-    Reconstruct each real signal from paired positive and negative bins.
-    Double non-DC powers for a single-sideband spectrum; use the peak-voltage
-    power convention ``V**2 / (2 * TERMINATION)`` and divide by ``U * fs``.
+    Each real signal is reconstructed from paired positive and negative bins.
+    Non-DC powers are doubled for a single-sideband spectrum. Power is
+    calculated as ``V**2 / (2 * TERMINATION)`` and divided by ``U * fs``.
 
     The output has ``N // 2`` bins. Its frequency axis runs from zero toward
     ``max(freqs)``, excluding that endpoint. Decibel conversion and carrier
@@ -93,9 +93,9 @@ def apply_pfb_correction(
 ):
     """Correct PFB frequency response and calculate I, Q, and complex IQ spectra.
 
-    Split the samples into equal segments, apply a Hann window, and correct
-    each FFT for the PFB gain and droop. Average powers before converting to
-    decibels. Samples left over after splitting are not used.
+    Samples are split into equal segments and a Hann window is applied.
+    Each FFT is corrected for PFB gain and droop. Powers are averaged
+    before conversion to decibels. Leftover samples are not used.
 
     Args:
         pfb_samples: complex PFB samples in ADC counts.
@@ -304,24 +304,23 @@ def noise_to_df(
     save: bool | None = None,
     label: str | None = None,
 ) -> dict:
-    """Return one noise module block with calibrated df products.
+    """Return noise data with calibrated frequency and dissipation products.
 
-    Native IQ timestreams and helper spectra are retained.  A calibrated
-    stream gains ``df_hz`` (complex df + j*dissipation), ``psd_df`` and
-    ``psd_dissipation`` (both Hz²/Hz).  Component spectra are recomputed from
-    the rotated timestream because separate I and Q powers do not retain their
-    cross-spectrum.  Resonators without a df calibration remain unchanged.
-
-    The returned block uses copy-on-write dictionaries and shares unchanged
-    arrays with the input; the input itself is not modified.  Saving updates
-    the noise file the input came from, or creates one for an unsaved block.
+    A new module output is returned; the input is not modified. Unchanged
+    arrays are shared with the input. For each calibrated stream, ``df_hz``
+    contains complex frequency shift plus ``1j`` times dissipation, in Hz.
+    ``psd_df`` and ``psd_dissipation`` are in Hz²/Hz. These spectra are
+    recomputed from the calibrated IQ data to include I/Q correlations.
+    No calibrated products are added for resonators without a df calibration.
+    Native IQ arrays and spectra are retained; cached display PSDs are removed.
 
     Args:
-        noise_module_output: one module block from ``measure_noise``, such as
+        noise_module_output: Output of a noise measurement for one module:
             ``noise_output[crs.module[m].index()]``.
-        save: save the converted block to its existing file, or create a noise
-            file.  None follows the configured autosave setting.
-        label: filename label for a first save; an existing filename is kept.
+        save: If True, the converted output is saved to the existing file,
+            or a new file if unsaved. If False, it is not saved. If None,
+            saving is controlled by the autosave setting.
+        label: Filename label when creating a file. Existing filenames are kept.
     """
     if not isinstance(noise_module_output, dict):
         raise TypeError("Expected one module's noise output as a dict.")
@@ -419,26 +418,27 @@ def remove_common_mode(
     its carrier and relative-reference PSD remain well defined.  The PFB data
     is not changed.
 
-    The module block gains ``common_mode_removal``, containing the detector
-    order, offsets, complete reduced SVD, and removed rank-one matrix.  Thus
-    the input matrix is exactly ``cleaned + common_mode`` and the centered
-    matrix can be recreated as ``cleaned - offset + common_mode``.
-    Each processed resonator gains ``common_mode_removed=True``; its
-    ``slow_data`` gains the cleaned IQ and PSD arrays with a
-    ``_common_mode_removed`` suffix.
+    The module output is modified in place. The detector order, offsets,
+    reduced SVD, and removed rank-one matrix are stored in
+    ``common_mode_removal``. The input matrix can be reconstructed as
+    ``cleaned + common_mode``, and the mean-subtracted matrix as
+    ``cleaned - offset + common_mode``, within numerical precision.
+    Each processed resonator is marked with ``common_mode_removed=True``.
+    Cleaned IQ and PSD arrays are added to ``slow_data`` with a
+    ``_common_mode_removed`` suffix; the original arrays are retained.
 
     Args:
-        noise_module_output: one module block from ``measure_noise``, such as
+        noise_module_output: Output of a noise measurement for one module:
             ``noise_output[crs.module[m].index()]``.
-        save: update the source file or create a noise file.  None follows the
-            configured autosave setting.
+        save: If True, the updated measurement is saved. If False, it is
+            not saved. If None, saving is controlled by the autosave setting.
         label: filename label for a first save; an existing filename is kept.
 
     Returns:
         dict: the stored ``common_mode_removal`` entry.
 
     Raises:
-        TypeError: if the input is not a mapping.
+        TypeError: The input is not a dictionary.
         ValueError: if it is not a compatible noise block, or fewer than two
             equal-length, finite slow timestreams are available.
     """

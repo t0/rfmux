@@ -14,7 +14,7 @@ from . import settings
 
 
 def _read(widget: QtWidgets.QWidget) -> Optional[Any]:
-    """The widget's value as something JSON can hold, or None if it has none."""
+    """Return a JSON-compatible widget value, or None if unavailable."""
     if isinstance(widget, QtWidgets.QComboBox):
         return widget.currentText()
     if isinstance(widget, (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)):
@@ -29,7 +29,7 @@ def _read(widget: QtWidgets.QWidget) -> Optional[Any]:
 
 
 def _write(widget: QtWidgets.QWidget, value: Any) -> None:
-    """Put a saved value back, ignoring one the widget can no longer hold."""
+    """Restore a saved widget value if it is still valid."""
     if isinstance(widget, QtWidgets.QComboBox):
         index = widget.findText(str(value))
         if index >= 0:
@@ -48,16 +48,11 @@ def _write(widget: QtWidgets.QWidget, value: Any) -> None:
 
 def fields_of(dialog: QtWidgets.QWidget,
               skip: Iterable[str] = ()) -> dict[str, QtWidgets.QWidget]:
-    """The input widgets the dialog holds as attributes, by attribute name.
+    """Return visible input widgets keyed by their dialog attribute names.
 
-    The attribute name is the key the value is stored under: it is stable
-    across a layout being rearranged, and it reads as the field's name in the
-    settings file.
-
-    A field the dialog has hidden outright is not one of its fields: it is a
-    control this board or this mode does not have, and its value is the
-    constructor's rather than the user's. A field merely sitting in a
-    collapsed group is not hidden in this sense and does count.
+    Attribute names provide stable settings keys when layouts change.
+    Explicitly hidden controls are excluded. Controls inside collapsed
+    groups are included.
     """
     skipped = set(skip)
     return {
@@ -72,7 +67,7 @@ def fields_of(dialog: QtWidgets.QWidget,
 
 def restore_fields(dialog: QtWidgets.QWidget, *, name: str = "",
                    skip: Iterable[str] = ()) -> None:
-    """Put back what this dialog was last accepted with."""
+    """Restore values from the last accepted instance of this dialog."""
     saved = settings.get_dialog_fields(name or type(dialog).__name__)
     if not saved:
         return
@@ -86,11 +81,9 @@ def restore_fields(dialog: QtWidgets.QWidget, *, name: str = "",
 
 def save_fields(dialog: QtWidgets.QWidget, *, name: str = "",
                 skip: Iterable[str] = ()) -> None:
-    """Remember what this dialog currently holds.
+    """Save current dialog fields, preserving settings for unavailable fields.
 
-    Merged rather than replaced, so a field this dialog did not offer -- a
-    PFB option on a board that has none, an input only one of its two modes
-    shows -- keeps what it was last actually set to.
+    This retains values for controls hidden by the current board or mode.
     """
     name = name or type(dialog).__name__
     saved = settings.get_dialog_fields(name)
@@ -101,13 +94,11 @@ def save_fields(dialog: QtWidgets.QWidget, *, name: str = "",
 
 def remember_fields(dialog: QtWidgets.QDialog, *, name: str = "",
                     skip: Iterable[str] = (), restore: bool = True) -> None:
-    """Restore this dialog's fields now, and save them again on OK.
+    """Restore dialog fields and save them when the dialog is accepted.
 
-    Connect saving to the ``accepted`` signal so dialogs with custom
-    ``accept()`` validation still save. Cancelled dialogs do not save.
-
-    ``restore=False`` for a dialog opened on values the caller supplied: those
-    win over what was typed last time, but are still what gets remembered.
+    Saving is connected to the ``accepted`` signal, after custom validation.
+    Cancelled dialogs are not saved. If ``restore`` is False, current field
+    values are preserved on opening but are still saved on acceptance.
     """
     if restore:
         restore_fields(dialog, name=name, skip=skip)

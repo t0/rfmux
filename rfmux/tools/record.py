@@ -269,10 +269,11 @@ def _run(*, serial, hostname, modules, channels, duration, session,
          fastrx_interface, fastrx_socket, merge_fastrx, show, bias, config,
          quiet, channel_streamer=False, sample_trunc="LOW", tod=True,
          merge_tod=False):
-    """One recording, from the command line's options or the dialog's.
-    *channels* is a range spec for every module of *modules*, a
-    per-module spec (which names the modules itself), or None for each
-    module's newest bias_catalog."""
+    """Run a recording using command-line or dialog options.
+
+    ``channels`` may be one range for every module, a per-module range
+    specification, or None to use the newest bias catalog for each module.
+    """
     folder = open_session(Path(session) if session else None, Path(session_dir))
     try:
         wanted, tuning, notes = resolve_channels(

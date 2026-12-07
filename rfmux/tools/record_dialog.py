@@ -444,11 +444,11 @@ class RecordDialog(QtWidgets.QDialog):
             return None
 
     def _channels(self):
-        """(channels, note, tuned): the ``{module: channels}`` the
-        options resolve to, or None with the reason, and whether a
-        bias_catalog gave them tuning rows.  Reading the bias_catalog files costs a
-        tenth of a second, so the answer is kept until an input
-        changes."""
+        """Return resolved channels, an explanatory note, and tuning availability.
+
+        Channels are ``{module: channels}``, or None if invalid. The result is
+        cached until an input changes to avoid rereading bias catalog files.
+        """
         key = (self.rb_ranges.isChecked(), self.channels_edit.text(),
                self._session_folder(), self.modules_edit.text())
         cached = getattr(self, "_channels_cache", None)

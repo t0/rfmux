@@ -1,5 +1,4 @@
-"""Read a module's DAC full-scale power, and check the drive of a tone comb
-against it."""
+"""Read DAC full-scale output power and check combined tone amplitudes."""
 
 from typing import Iterable, Optional
 
@@ -54,13 +53,13 @@ def comb_peak_fraction(amplitudes: Iterable[float]) -> float:
 def comb_drive_issues(combs: Iterable[Iterable[float]],
                       dac_scale_dbm: Optional[float] = None
                       ) -> list[tuple[str, str]]:
-    """Return ``(kind, message)`` for each problem of the drive.
+    """Return ``(kind, message)`` pairs for possible tone-drive problems.
 
-    *combs* contains normalized amplitudes for simultaneous tones,
-    one collection per step. *kind* is ``"clipping"`` if a step can go above
-    full scale, or ``"quantization"`` if a step stays far below it. The message
-    tells how to change the DAC scale, if *dac_scale_dbm* (at the output)
-    permits a change in the data-sheet range.
+    ``combs`` contains normalized amplitudes for simultaneous tones, grouped
+    by measurement step. The kind is "clipping" if the estimated peak exceeds
+    full scale, or "quantization" if it is far below full scale. If the DAC
+    scale can be adjusted within its allowed range, the message includes a
+    suggested adjustment. ``dac_scale_dbm`` is full-scale output power.
     """
     peaks = [comb_peak_fraction(c) for c in combs]
     if not peaks:
@@ -104,7 +103,9 @@ async def dac_scale_setting_dbm(crs, module: int) -> Optional[float]:
 
 
 async def dac_scale_dbm(crs, module: int) -> Optional[float]:
-    """Return the module's DAC full-scale power at the output in dBm: the
-    programmed scale less ``BALUN_LOSS_DB``."""
+    """Return DAC full-scale output power in dBm.
+
+    This is the programmed DAC scale minus ``BALUN_LOSS_DB``.
+    """
     setting = await dac_scale_setting_dbm(crs, module)
     return None if setting is None else setting - BALUN_LOSS_DB

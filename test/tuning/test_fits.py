@@ -546,9 +546,16 @@ def test_something_that_is_not_a_sweep_result_says_so():
         fit_sweeps({"R0001": a_sweep()})
 
 
-def test_a_bare_string_of_models_is_refused_rather_than_read_as_characters():
-    with pytest.raises(TypeError, match="models must be a sequence"):
-        fit_sweeps(a_multisweep(), models="skewed")
+def test_a_model_name_string_selects_one_model():
+    entry = a_sweep()
+    fit_sweeps(a_multisweep({"R0001": entry}), models="skewed", save=False)
+    assert set(entry["fits"]) == {"skewed"}
+    assert entry["fits"]["skewed"]["failed_because"] is None
+
+    entry = a_sweep()
+    fits = fit_section(entry, models="skewed")
+    assert set(fits) == {"skewed"}
+    assert fits["skewed"]["failed_because"] is None
 
 
 def test_an_unknown_model_names_the_ones_that_exist():

@@ -213,7 +213,7 @@ def convert_volts_to_dbm(volts, termination=50.0):
 
 
 def convert_dbm_to_volts(dbm, termination=TERMINATION):
-    """Log power to signal amplitude in volts -- convert_volts_to_dbm backwards.
+    """Convert power in dBm to peak signal amplitude in volts.
 
     Parameters
     ----------
@@ -235,7 +235,7 @@ def convert_dbm_to_volts(dbm, termination=TERMINATION):
 
 
 def convert_dacunits_to_dbm(amplitude, dac_scale_dbm):
-    """The power a tone in normalized DAC units drives, in dBm.
+    """Convert a normalized DAC amplitude to output power in dBm.
 
     TODO: Account for carrier-frequency dependence of the DAC output power.
 
@@ -244,7 +244,7 @@ def convert_dacunits_to_dbm(amplitude, dac_scale_dbm):
 
     amplitude : tone amplitude as a fraction of DAC full scale, in (0, 1]
 
-    dac_scale_dbm : what full scale is worth on this module, in dBm
+    dac_scale_dbm : DAC full-scale output power for this module, in dBm
 
     Returns
     -------
@@ -257,7 +257,7 @@ def convert_dacunits_to_dbm(amplitude, dac_scale_dbm):
 
 
 def convert_dacunits_to_volts(amplitude, dac_scale_dbm, termination=TERMINATION):
-    """The voltage a tone in normalized DAC units drives.
+    """Convert a normalized DAC amplitude to peak output voltage.
 
     TODO: Account for carrier-frequency dependence of the DAC output power.
 
@@ -266,7 +266,7 @@ def convert_dacunits_to_volts(amplitude, dac_scale_dbm, termination=TERMINATION)
 
     amplitude : tone amplitude as a fraction of DAC full scale, in (0, 1]
 
-    dac_scale_dbm : what full scale is worth on this module, in dBm
+    dac_scale_dbm : DAC full-scale output power for this module, in dBm
 
     termination : the system termination resistance in ohms.
         Default is 50.
@@ -875,37 +875,30 @@ def apply_iq_conversion(i_vals, q_vals, factor):
 
 
 def convert_iq_to_df(iq, fbias, f_calsweep, iq_calsweep):
-    '''
-    TODO: DEPRECATED AND REPLACED BY THE CONFUSINGLY NAMED APPLY_IQ_CONVERSION ?
+    """Convert complex IQ voltages to frequency shift and dissipation in Hz.
 
-    Equation 4.5 of Pete Barry's thesis (https://orca.cardiff.ac.uk/id/eprint/71562/1/2014BarryPPhD.pdf)
-    Converts from I,Q voltage units to fequency shift and dissipation.
+    Cubic-spline derivatives of the calibration sweep are evaluated at
+    ``fbias``. The input is divided by ``dI/df + 1j*dQ/df``. This assumes a
+    linear response over the measured range, following equation 4.5 of
+    Pete Barry's thesis (https://orca.cardiff.ac.uk/id/eprint/71562/1/2014BarryPPhD.pdf).
 
-    NOTE This assumes linearity over the dynamic range being exercised.
-
-    Parameters:
-    -----------
-
-    iq : numpy array
-        complex I+jQ data in voltage units. Note that this can be an I,Q timestream or an FFT of an I,Q
-        timestream 
-
+    Parameters
+    ----------
+    iq : numpy.ndarray
+        Complex I+jQ data in volts, as a timestream or its FFT.
     fbias : float
-        resonant frequency (or, frequency at which to compute the derivatives used in the conversion)
+        Frequency in Hz at which calibration derivatives are evaluated.
+    f_calsweep : array_like
+        Calibration sweep frequencies in Hz.
+    iq_calsweep : array_like
+        Complex IQ voltages at the calibration frequencies.
 
-    f_calsweep : arraylike
-        array of frequency data from the sweep 
-
-    iq_calsweep : arraylike
-        array of I+jQ values from the sweep IN VOLTAGE UNITS, corresponding to f_calsweep
-
-    Returns:
-    --------
-
-    df : numpy array
-        the converted data, in the format (ffs)+1j*(diss) where ffs is frequency shift (NOT fractional frequency shift)
-        and diss is dissipative. To get fractional frequency shift, divide by fbias.    
-    '''
+    Returns
+    -------
+    numpy.ndarray
+        Frequency shift plus ``1j`` times dissipation, in Hz. Divide by
+        ``fbias`` to obtain fractional frequency shift.
+    """
     fdi = interpolate.CubicSpline(f_calsweep, iq_calsweep.real).derivative()
     fdq = interpolate.CubicSpline(f_calsweep, iq_calsweep.imag).derivative()
     dIr = fdi(fbias)

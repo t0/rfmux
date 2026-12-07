@@ -24,15 +24,14 @@ from .utils import (
 
 
 def offset_khz(sweep, frequencies=None):
-    """*frequencies* (the sweep's own by default) as kHz either side of where
-    the sweep was centred."""
+    """Return frequency offsets from the section centre, in kHz."""
     if frequencies is None:
         frequencies = sweep['frequencies']
     return (frequencies - sweep['original_center_frequency']) / 1e3
 
 
 def sweep_title(name, traces):
-    """A resonator's subplot title: its name and where its sweeps were centred."""
+    """Format the resonator name and sweep centre for a subplot title."""
     if not traces:
         return name
     centre = traces[0][3]['original_center_frequency']
@@ -40,7 +39,7 @@ def sweep_title(name, traces):
 
 
 def reset_subplot(plot_widget, title, dark_mode):
-    """Empty a subplot of its last drawing and legend, then title and theme it."""
+    """Clear the subplot and legend, then apply its title and theme."""
     plot_item = plot_widget.getPlotItem()
     plot_item.clear()
     if plot_item.legend is not None:
@@ -53,8 +52,7 @@ def reset_subplot(plot_widget, title, dark_mode):
 
 
 def drive_legend_labels(traces, unit_mode, dac_scale, *, direction=True):
-    """``{(step, direction, amplitude): label}``: each sweep's drive, and
-    which way it was swept unless *direction* is False."""
+    """Return labels keyed by step, direction, and amplitude."""
     labels = {}
     for step, way, amplitude, _sweep in traces:
         label = UnitConverter.format_probe_label(amplitude, unit_mode, dac_scale)
@@ -66,8 +64,7 @@ def drive_legend_labels(traces, unit_mode, dac_scale, *, direction=True):
 
 def show_drive_colorbar(colorbar, amplitudes, drawn, dac_scale, unit_mode,
                         dark_mode, has_downward) -> bool:
-    """Show *colorbar* over *amplitudes* when more drives are *drawn* than a
-    legend can carry; return whether it is shown."""
+    """Show a colorbar when too many amplitudes are drawn for a legend."""
     if len(drawn) <= AMPLITUDE_COLORMAP_THRESHOLD:
         colorbar.hide()
         return False
@@ -79,11 +76,10 @@ def show_drive_colorbar(colorbar, amplitudes, drawn, dac_scale, unit_mode,
 
 
 def sweep_iq(sweep, unit_mode):
-    """A sweep's IQ, in the units the panel is displaying.
+    """Return section IQ data in the display units.
 
-    Counts scale to volts by one constant, so a sweep still being measured --
-    which carries counts and not yet the volts the finished entry also holds --
-    draws on the same axes as a finished one.
+    Counts are converted directly to volts when required, including during
+    acquisition before ``iq_volts`` is stored.
     """
     return (sweep['iq_counts'] if iq_unit_mode(unit_mode) == 'counts'
             else convert_roc_to_volts(sweep['iq_counts']))
@@ -248,12 +244,7 @@ def arrange_plot_widgets(grid: QtWidgets.QGridLayout, widgets: list,
 
 
 def _new_subplot(on_resonator_double_click):
-    """One grid subplot, wired to say which resonator was double-clicked.
-
-    A :class:`~rfmux.tools.periscope.utils.ClickableViewBox` rather than the
-    plain one, so the panel's zoom box control reaches these plots as it does
-    every other plot in Periscope.
-    """
+    """Create a subplot with double-click selection and zoom-box support."""
     view_box = ClickableViewBox()
     plot_widget = pg.PlotWidget(viewBox=view_box)
     plot_widget.setSizePolicy(
@@ -268,12 +259,10 @@ def _new_subplot(on_resonator_double_click):
 
 
 def _weakly(callback):
-    """``callback()`` again, without owning it when it is a bound method.
+    """Wrap a callback, using a weak reference for bound methods.
 
-    The subplot belongs to the panel and the method it calls is the panel's, so
-    a connection that held the method strongly would close the cycle
-    ``test_viewbox_lifetime.py`` exists to keep out. A plain function closes no
-    such cycle and is held as it is.
+    This avoids a reference cycle between a subplot and its parent panel.
+    Plain functions are retained directly.
     """
     try:
         return weakref.WeakMethod(callback)
@@ -282,11 +271,9 @@ def _weakly(callback):
 
 
 def _named_double_click(view_box, event, callback):
-    """Hand *callback* the resonator this subplot is drawing, and take the event.
+    """Pass the subplot's resonator name to the callback and accept the event.
 
-    Accepting it is what stops the view box falling through to its coordinate
-    readout: a double-click here means "show me this one", not "what is under
-    the cursor".
+    Accepting the event prevents the view box's coordinate readout.
     """
     name = getattr(view_box, 'resonator_name', None)
     if name is None or callback is None:
@@ -296,8 +283,7 @@ def _named_double_click(view_box, event, callback):
 
 
 def add_legend(plot_item, pen_color):
-    """A legend in the bottom left. ``addLegend`` hands back the one already
-    there, so entries added later land in it rather than a second."""
+    """Create or reuse the bottom-left legend."""
     plot_item.addLegend(
         offset=(10, -10),
         labelTextColor=legend_text_color(pen_color == theme_colors(True)[1]))
@@ -309,19 +295,14 @@ CHOSEN_TRACE_ALPHA = 100
 
 
 def _trace_pen(amplitude, direction, amplitude_to_color, pen_color):
-    """Colour says drive amplitude, line style says direction.
-
-    Every trace is coloured by its drive, including the only one of a
-    single-amplitude sweep, so a colour does not change meaning as the later
-    steps of a schedule arrive.
-    """
+    """Create a pen with amplitude colour and sweep-direction line style."""
     color = amplitude_to_color.get(amplitude, pen_color)
     return pg.mkPen(color=color, width=LINE_WIDTH, style=sweep_style(direction))
 
 
 def _plot_trace(plot_item, x, y, amplitude, direction, amplitude_to_color,
                 pen_color, *, chosen=False, name=None):
-    """Draw one normal trace, with a faint wide overlay when it was chosen."""
+    """Plot a section, highlighting it with a wide overlay if selected."""
     curve = plot_item.plot(
         x, y,
         pen=_trace_pen(amplitude, direction, amplitude_to_color, pen_color),
@@ -338,7 +319,7 @@ def _plot_trace(plot_item, x, y, amplitude, direction, amplitude_to_color,
 
 
 def _biased_at(bias, step) -> bool:
-    """Is *step* the amplitude step this resonator is biased at?"""
+    """Return whether the step matches the resonator's bias step."""
     return bias is not None and step == bias.iteration
 
 
@@ -353,7 +334,7 @@ def bias_legend_label(bias) -> str:
 
 
 def _bias_frequency_line(plot_item, bias, sweep, amplitude_to_color, pen_color):
-    """A vertical line where the tone goes, using the mapped or foreground colour."""
+    """Draw a vertical line at the bias frequency."""
     offset = offset_khz(sweep, bias.frequency_hz)
     color = amplitude_to_color.get(bias.amplitude, pen_color)
     pen = pg.mkPen(color=color, width=LINE_WIDTH, style=BIAS_LINE_STYLE)
@@ -364,10 +345,10 @@ def _bias_frequency_line(plot_item, bias, sweep, amplitude_to_color, pen_color):
 
 def _bias_point_marker(plot_item, bias, sweep, i_vals, q_vals,
                        amplitude_to_color, pen_color):
-    """Where on this loop the tone will sit, read off the drawn trace.
+    """Mark the bias frequency on the displayed IQ loop.
 
-    Interpolated on the trace as displayed -- normalized or not, counts or
-    volts -- so the marker is on the line rather than beside it.
+    The position is interpolated from the displayed data after unit conversion
+    and any normalization.
     """
     frequencies = np.asarray(sweep['frequencies'])
     order = np.argsort(frequencies)
@@ -432,7 +413,7 @@ MODEL_OVERSAMPLE = 25
 
 
 def _model_on_a_finer_grid(reader, sweep):
-    """``(offsets_khz, model)`` from a reader, on a denser axis than was measured."""
+    """Evaluate a stored model on a finer frequency grid and return offsets in kHz."""
     frequencies = np.linspace(
         sweep['frequencies'][0], sweep['frequencies'][-1],
         MODEL_OVERSAMPLE * len(sweep['frequencies']))
@@ -469,7 +450,7 @@ FR_LINE_ALPHA = 120
 
 
 def si(value: float, digits: int = 3) -> str:
-    """A quality factor with a short SI suffix."""
+    """Format a quality factor with an SI suffix."""
     if abs(value) >= 1e6:
         return f"{value / 1e6:.{digits}g}M"
     if abs(value) >= 1e3:
@@ -482,14 +463,14 @@ FIT_RESONANCE_COLOR = "#CC6633"
 
 
 def fit_axis_label(params: dict, fit_model: str) -> str:
-    """Compact values for one fit."""
+    """Format a compact parameter summary for one fit."""
     names = ("fr", "Qi", "Qc") + (("a",) if fit_model == "nonlinear" else ())
     return "  ".join(f"{name}={params[name]:.1e}" for name in names
                      if params.get(name) is not None)
 
 
 def fit_axis_medians(rows: list[tuple], fit_model: str) -> str:
-    """One axis line summarizing multiple drawn fits."""
+    """Format median parameters for the displayed fits."""
     names = ("fr", "Qi", "Qc") + (("a",) if fit_model == "nonlinear" else ())
     summary = []
     for name in names:
@@ -505,19 +486,15 @@ def fit_axis_medians(rows: list[tuple], fit_model: str) -> str:
 
 def _plot_fit(plot_item: pg.PlotItem, traces: list[tuple], pen_color: str,
               fit_model: str) -> None:
-    """One resonator's measured magnitude with one model fitted to it.
+    """Plot measured magnitudes and fitted models for one resonator.
 
-    Both measurement and model are normalized to the trace's last point.
+    Both are normalized by the section's last measured IQ magnitude.
+    Measurements are blue, models use a thinner foreground line, and fitted
+    resonance frequencies are marked in orange. Line style indicates direction.
+    If no usable fit is available, only the measurement is drawn.
 
-    Measured data is blue, the model is a thinner foreground line, and the
-    resonance marker is orange. Line style still distinguishes direction.
-
-    A sweep with no fit of this model draws its measurement alone, and one that
-    did not converge is simply absent: the count of what failed is on the
-    toolbar.
-
-    The top axis gives exact values for one fit or medians for several. Its
-    tooltip lists every drawn fit's values.
+    The top axis shows parameter values for one fit or medians for multiple
+    fits. The tooltip lists values for each displayed fit.
     """
     fit_rows = []
     for _step, direction, amplitude, sweep in traces:
@@ -672,21 +649,11 @@ DERIVATIVE_LINE_WIDTH = 1
 
 
 def _plot_bias_frequency(plot_item, traces, pen_color, bias):
-    """What choosing the bias frequency looked at, at the drive it was chosen at.
+    """Plot IQ derivatives and arc speed with the selected bias frequency.
 
-    :func:`~rfmux.tuning.bias.iq_arc_speed` is the quantity the default
-    ``"iq_derivative"`` method maximizes -- how far the IQ trace moves per hertz
-    -- so its peak is the answer and the line is where the tone will actually
-    go, after ``BiasPoint`` puts it on the hardware grid. The gap between the
-    two is that quantization, which is the reading this tab exists for.
-
-    ``dI/df`` and ``dQ/df`` are drawn under it, thin, because which of them
-    carries the response is the other half of the reading: a speed that comes
-    almost entirely from one component is an IQ loop that is not oriented the
-    way it was assumed to be.
-
-    Only the step the resonator is biased at is drawn. The other steps chose
-    nothing, and a grid of them would bury the one that did.
+    The default bias-frequency method selects the maximum arc speed.
+    The bias marker shows the final frequency after distance-limit handling
+    and tone-grid quantization. Only sections supplied by the caller are drawn.
     """
     for _step, direction, _amplitude, sweep in traces:
         try:
@@ -731,11 +698,9 @@ def plot_iq(plot_item, traces, amplitude_to_color, pen_color,
     vertical line here as it is on the magnitude plot. It is the point of the
     loop the tone will sit on, which is what the marker is.
 
-    Every loop is divided by its own drive, so the loops keep their sizes
-    relative to each other: a resonator driven harder really does return a
-    bigger loop, and dividing each by its own peak -- which is what a plot
-    normalized to itself does -- would throw away the comparison the grid is
-    drawn for.
+    If normalization is enabled and the required drive metadata are available,
+    each loop is divided by its own drive amplitude. This allows responses
+    measured at different drive amplitudes to be compared.
     """
     if legend_labels:
         add_legend(plot_item, pen_color)

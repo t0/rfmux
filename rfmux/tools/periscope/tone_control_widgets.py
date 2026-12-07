@@ -66,9 +66,12 @@ class BoardEdit(QtWidgets.QLineEdit):
 
 
 class ToneFields(QtWidgets.QFrame):
-    """One channel's frequency (kHz from the NCO, the actual frequency
-    under it), amplitude (dBm against the module's DAC scale at the output,
-    the normalized value under it) and DAC and ADC phases (degrees)."""
+    """Controls for one channel's frequency, amplitude, and phases.
+
+    Frequency is entered as a kHz offset from the NCO, with absolute frequency
+    shown below. Amplitude is entered in dBm using the module's DAC scale,
+    with normalized amplitude shown below. DAC and ADC phases are in degrees.
+    """
 
     # channel, {field: value in board units}
     write = pyqtSignal(int, dict)
@@ -172,9 +175,11 @@ class ToneFields(QtWidgets.QFrame):
 
 
 class NcoBanner(QtWidgets.QFrame):
-    """Module, editable NCO in MHz, the editable DAC full scale at the output
-    (the setting less BALUN_LOSS_DB) that the dBm fields use, and the
-    refresh cadence."""
+    """Module controls for NCO frequency, DAC full-scale power, and refresh rate.
+
+    NCO frequency is in MHz. DAC full-scale output power is the programmed
+    setting minus ``BALUN_LOSS_DB`` and is used for amplitude conversion.
+    """
 
     nco_committed = pyqtSignal(float)  # Hz
     dac_scale_committed = pyqtSignal(float)  # setting in dBm, for set_dac_scale
@@ -219,8 +224,7 @@ class NcoBanner(QtWidgets.QFrame):
         self.nco_committed.emit(mhz * 1e6)
 
     def _commit_dac_scale(self, text: str) -> None:
-        """Send the setting for a typed DAC full scale at the output, if the
-        board accepts it."""
+        """Send the edited DAC scale if it is within the board's allowed range."""
         low, high = dac_scale_output_limits()
         try:
             output = float(text)

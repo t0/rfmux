@@ -210,10 +210,11 @@ class DfCalibrationSignals(QObject):
 
 
 async def calibrate_df_mock(crs, module: int, progress=None) -> dict:
-    """``{channel: tuning row}`` of the tones configured on *module*, each
-    calibrated by ``crs.empirically_calibrate_df`` (which saves them as a
-    bias_catalog), with the NCO and DAC scale used to generate them.
-    *progress* gets the sweep's percent complete."""
+    """Return calibrated tuning rows for the configured mock tones.
+
+    Calibration is performed by ``crs.empirically_calibrate_df``. The rows
+    include the NCO and DAC scale. ``progress`` receives completion percentages.
+    """
     catalog = await crs.empirically_calibrate_df(
         module=module, save=True,
         progress_callback=(None if progress is None
@@ -226,13 +227,10 @@ async def calibrate_df_mock(crs, module: int, progress=None) -> dict:
 
 
 class DfCalibrationTask(QtCore.QThread):
-    """Runs one df-calibration measurement off the GUI thread.
+    """Run a df-calibration measurement outside the GUI thread.
 
-    *measure* is a callable returning the coroutine to run, whose
-    result is ``{channel: tuning row}``; the app hands in
-    :func:`calibrate_df_mock` for the module, tests hand in whatever
-    they like.  Mock mode measures at startup
-    and the sweep is seconds at many tones: it must not hold the window.
+    ``measure`` returns the coroutine to run. Its result is a dictionary of
+    tuning rows keyed by readout channel.
     """
 
     def __init__(self, measure, module: int,
@@ -771,13 +769,10 @@ class RunFitsSignals(QObject):
 
 
 class RunFitsTask(QtCore.QThread):
-    """Fits one module's sweeps off the GUI thread.
+    """Fit a copy of one module's sweep sections outside the GUI thread.
 
-    Seconds, not milliseconds: 80 ms a sweep for all three models on the
-    simulator, so a schedule over a real array is minutes. Hence a thread, a
-    per-sweep progress count, and a button that goes dead while it runs.
-
-    The panel adopts the fitted copy when the task completes.
+    Progress is reported per section. The panel adopts the fitted copy when
+    the task completes.
     """
 
     def __init__(self, ms_module_output: dict, models, amplitude_choice,
@@ -821,15 +816,10 @@ class FindBiasSignals(QObject):
 
 
 class FindBiasTask(QtCore.QThread):
-    """Finds one module's bias points off the GUI thread.
+    """Find bias points outside the GUI thread.
 
-    Analysis, not measurement: 0.33 s for 200 resonators over five amplitude
-    steps in both directions, 1.8 s for 1000. That is short enough to want no
-    progress reporting -- and ``find_bias_points`` offers no callback to build
-    any from -- but long enough that running it on the GUI thread would freeze
-    the window, so it gets a thread and the button goes dead while it runs.
-
-    The sweeps carry ``bias_report`` with the new catalog; the panel saves them.
+    The bias report and new catalog are stored in the multisweep output,
+    which is returned to the panel for display and saving.
     """
 
     def __init__(self, ms_module_output: dict, parameters: dict,
@@ -861,12 +851,10 @@ class ApplyBiasSignals(QObject):
 
 
 class ApplyBiasTask(QtCore.QThread):
-    """Programs a catalog's bias points onto the board.
+    """Apply a catalog's bias points through ``crs.apply_bias``.
 
-    One ``crs.apply_bias`` call and nothing else: which NCO to use, and putting
-    the frequencies on the tone grid, are the driver's. The NCO it settled on
-    is read back afterwards, because that is a fact about the board rather
-    than about the catalog and the tuning record wants it.
+    NCO selection and tone programming are handled by the driver. The NCO
+    is read back afterward for the tuning record.
     """
 
     def __init__(self, crs, catalog, signals: ApplyBiasSignals):
@@ -971,12 +959,10 @@ async def set_dac_scale_setting(crs, module, setting_dbm) -> None:
 
 
 class MultisweepTask(QtCore.QThread):
-    """Runs one ``crs.multisweep`` call off the GUI thread.
+    """Run a complete multisweep schedule outside the GUI thread.
 
-    One call is the whole measurement -- every amplitude step of the schedule,
-    in every direction asked for -- so there is nothing here to loop over. The
-    driver's three callbacks become signals, and what it returns is handed over
-    whole.
+    Driver callbacks are forwarded as signals, and the full measurement
+    container is returned on completion.
     """
 
     def __init__(self, crs: "CRS", params: dict, signals: MultisweepSignals):
@@ -1053,7 +1039,7 @@ class MultisweepTask(QtCore.QThread):
             self.signals.sweep_completed.emit(record)
 
     async def _process_multisweep(self, loop):
-        """Run the one call, yielding often enough that Cancel is answered."""
+        """Run the measurement while polling for cancellation."""
         await set_dac_scale_setting(
             self.crs, self.module, self.params.get('dac_scale_setting_dbm'))
         task = loop.create_task(self.crs.multisweep(**self._multisweep_params()))

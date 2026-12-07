@@ -1,26 +1,19 @@
-"""
-Record the slow stream (a pulse capture and a parser dirfile) and the
-channel stream (a fastrx recording) of a module, or of several feeding
-one RF line, together into one session folder, then repack the dirfile
-and the recording as one HDF5 file of time-ordered data in the
-capture's units (:mod:`rfmux.algorithms.measurement.tod`).  ``rfmux record`` is
-the command-line front.
+"""Record slow and channel streams together in a session folder.
 
-The board is read, and its channel streamer turned on for the modules
-only when asked (``channel_streamer=True``); configure the slow
-streamer first.  The parser
-process is brought up first (it takes seconds to import), then the
-capture starts; it spends its noise-training span before it detects
-anything, so the fastrx writer starts when that span ends and runs for
-the capture's duration.  The capture and the recording then cover the
-same stretch, and the dirfile that stretch plus the training span.
-Without the capture the recording starts as soon as the parser is up.
+Slow data are saved as a pulse capture and parser dirfile, and channel
+data as a fastrx recording. The dirfile and channel recording are then
+combined into time-ordered HDF5 data in the capture's units. One module
+or several modules sharing an RF line can be recorded. The CLI is
+``rfmux record``.
 
-Products go into a Periscope session folder (rfmux.core.session_folder:
-``session_YYYYMMDD_HHMMSS/`` holding ``<type>_module<M>_HHMMSS.<ext>``
-and the metadata that lists them), so an existing session takes them
-alongside its bias_catalog, which is where the channels and df
-calibrations come from by default::
+Configure the slow streamer before recording. Channel streaming is enabled
+only if ``channel_streamer=True``. The parser starts first. If pulse capture
+is enabled, the fastrx writer starts after noise training and runs for the
+capture duration; the dirfile also includes the training period. Without
+pulse capture, channel recording starts once the parser is ready.
+
+Files and metadata are saved in a Periscope session folder. Channels and
+df calibrations default to the session's applied bias catalog::
 
     from rfmux.core.session_folder import open_session
     result = await record_streams(
@@ -104,16 +97,14 @@ PARSER_CHILD = ("import sys; from rfmux.tools import parser; "
 # ── The session folder ─────────────────────────────────────────────
 
 def latest_bias_export(session: Path, module: int) -> Optional[Path]:
-    """The newest bias_catalog file for *module* the session lists: the
-    bias ``crs.apply_bias`` last applied."""
+    """Return the newest bias_catalog file listed for the module in the session."""
     return latest_export(session, "bias_catalog", f"module{module}")
 
 
 def biased_channels(bias_path: Path) -> Tuple[List[int], Dict[int, dict]]:
-    """The channels a bias_catalog file biased, and the tuning row of each,
-    with the NCO and DAC scale setting it was applied at.
+    """Read applied channels, tuning rows, NCO, and DAC scale from a bias catalog.
 
-    Raises ValueError for a file that is not a bias_catalog.
+    If the file is not a bias_catalog, ValueError is raised.
     """
     applied = load_bias_catalog(bias_path)
     rows = tuning_rows(applied.catalog,
@@ -125,18 +116,18 @@ def biased_channels(bias_path: Path) -> Tuple[List[int], Dict[int, dict]]:
 def resolve_channels(modules: List[int], spec: Optional[str],
                      folder: Optional[Path], bias: Optional[Path] = None,
                      ) -> Tuple[Dict[int, List[int]], Dict[Any, dict], List[str]]:
-    """What a run records, from the command line's or the dialog's
-    choices: ``(wanted, tuning, notes)``, *wanted* the ``{module:
-    channels}``, *tuning* the rows from each module's bias file keyed
-    by channel (by (module, channel) across modules), *notes* one line
-    per file read.
+    """Resolve channel selections and tuning records for a recording.
 
-    *spec* is a range spec for every module of *modules* (``1-88``), a
-    per-module spec that names the modules itself (``2:1-114,3:1-96``),
-    or None for the biased channels of each module's newest bias_catalog
-    in *folder*; *bias* names one module's bias_catalog instead of the
-    newest.
-    Raises ValueError for anything that cannot be recorded.
+    Returns ``(wanted, tuning, notes)``. ``wanted`` maps modules to channels.
+    Tuning rows are keyed by channel for one module, or by ``(module, channel)``
+    for multiple modules. ``notes`` contains one message per file read.
+
+    ``spec`` may be a channel range for every selected module, such as
+    ``1-88``, or a per-module specification such as ``2:1-114,3:1-96``.
+    If None, channels are read from each module's newest bias catalog in
+    ``folder``. ``bias`` selects a specific bias file for one module.
+
+    Invalid selections raise ValueError.
     """
     wanted: Dict[int, List[int]] = {}
     ranges = None

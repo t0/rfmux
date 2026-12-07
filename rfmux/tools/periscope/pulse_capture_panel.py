@@ -714,13 +714,10 @@ class PulseCapturePanel(QtWidgets.QWidget, ScreenshotMixin):
         return None, None
 
     def _render_iq_plane(self) -> None:
-        """Redraw the plane only when its tab is up, avoiding work on
-        every follow tick while the pulse view is visible.
+        """Redraw the IQ plane only when its tab is visible.
 
-        The pulse takes the view transform its stored samples take; the
-        sweep, counts on the quadratures, takes the one a sample stored
-        in counts would.  Both end in one frame, so the pulse's baseline
-        sits on the bias point when the tuning describes the channel.
+        Pulse and calibration-section data are converted to the same displayed
+        units and coordinates before plotting.
         """
         if self.viewer_tabs.currentWidget() is not self.iq_view:
             return

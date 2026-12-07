@@ -145,7 +145,7 @@ def section_names(ms_module_output):
 
 
 def _as_list(value):
-    """One item or many, always a list. ``None`` means "everything"."""
+    """Return a list of selected values, or None for all values."""
     if value is None:
         return None
     if isinstance(value, (str, int, np.integer)):
@@ -212,7 +212,7 @@ def square_axes(panel):
 
 
 def _batches(items, batchlen):
-    """*items* cut into chunks of at most *batchlen*. Falsy means one chunk."""
+    """Split items into batches; if batchlen is zero or None, return one batch."""
     if not batchlen or batchlen >= len(items):
         return [items]
     return [items[start:start + batchlen] for start in range(0, len(items), batchlen)]
@@ -247,7 +247,7 @@ def _panel_grid(count, ncols, panel_size):
 
 
 def _colours(records: dict, color_unit: str, dac_scale: float | None):
-    """One colour scale for all selected sweeps and batches."""
+    """Return a shared colour scale for all selected sections and batches."""
     if color_unit not in ("normalized", "dbm"):
         raise ValueError("color_unit must be 'dbm' or 'normalized'")
     values = []
@@ -303,12 +303,14 @@ def plot_magnitude_panels(
 ) -> None:
     """Plot drive-referenced dB, or received dBm with normalize=False.
 
-    names, iterations and directions accept one value or a list; None selects
-    all. iterations="bias" selects each resonator's step at its reported bias
-    amplitude (relative tolerance 1e-6); a missing report or unmatched amplitude
-    raises ValueError. batchlen=None puts all resonators in one figure. color_unit controls
-    only the colourbar: normalized DAC amplitude or drive power in dbm.
-    Bias annotations read the saved bias_report, when present.
+    Names, iterations, and directions accept one value or a list. If None,
+    all are included. With ``iterations="bias"``, each resonator's reported
+    bias amplitude is matched to a measured step with relative tolerance
+    1e-6. A missing report or unmatched amplitude raises ValueError.
+
+    If ``batchlen`` is None, all resonators are plotted in one figure.
+    ``color_unit`` sets the colourbar units: normalized DAC amplitude or
+    drive power in dBm. Bias annotations are taken from the saved report.
     """
     records = _collect_traces(ms_module_output, names, iterations, directions)
     dac_scale = ms_module_output.get("dac_scale_dbm")

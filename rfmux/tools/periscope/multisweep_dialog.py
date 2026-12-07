@@ -35,12 +35,9 @@ _SEVERITY_COLOR = {"error": "#CC3333", "warning": "#CC8833", "info": "#338833"}
 
 
 def load_multisweep_container(parent: QtWidgets.QWidget, file_path: str):
-    """Read a saved multisweep with ``store.load``, or say why it is not one.
+    """Load and validate a multisweep container through ``store.load``.
 
-    The same reader a notebook uses, so a file Periscope wrote opens there and
-    one written there opens here. What comes back is the container the driver
-    returned; the file says what it is through ``store``'s own metadata rather
-    than by having its shape inspected.
+    The measurement type is checked using the saved metadata.
     """
     try:
         container = store.load(file_path)
@@ -75,18 +72,15 @@ class MultisweepDialog(QtWidgets.QDialog):
                  initial_params: dict | None = None,
                  load_multisweep: bool = False,
                  previous_sweeps: dict | None = None):
-        """
+        """Create controls for a multisweep measurement.
+
         Args:
-            catalog: the array to sweep. A multisweep measures a catalog, so
-                this is the dialog's subject: the schedule resolves against it,
-                and the summary and validation are about it.
-            dac_scales: pre-fetched DAC scales, for the power range in the
-                summary and the full-scale label.
-            module: this session's module, for the load and custom-frequency
-                modes, where there is no catalog yet to read it off.
-            initial_params: a previous call's arguments, to seed the fields.
-            previous_sweeps: the active module’s previous multisweep block.
-            load_multisweep: offer Import and a Load button rather than a sweep.
+            catalog: Resonators used to resolve and validate the amplitude schedule.
+            dac_scales: Known DAC full-scale powers for amplitude previews.
+            module: Session module for loading data or using custom frequencies.
+            initial_params: Previous call arguments used to populate controls.
+            previous_sweeps: Previous multisweep output for the active module.
+            load_multisweep: If True, offer Import and Load instead of acquisition.
         """
         super().__init__(parent)
         self.params = initial_params or {}
@@ -115,7 +109,7 @@ class MultisweepDialog(QtWidgets.QDialog):
     # ── the board, for the DAC scale only ────────────────────────────────────
 
     def crs_for_dac_scales(self):
-        """The board, if a Periscope is above us, so full scale can be shown."""
+        """Return the parent Periscope board, if available, for DAC-scale queries."""
         widget = self.parent()
         while widget is not None:
             crs = getattr(widget, "crs", None)
@@ -216,8 +210,7 @@ class MultisweepDialog(QtWidgets.QDialog):
         return group
 
     def _amplitude_group(self) -> QtWidgets.QGroupBox:
-        """One radio per ``AmplitudeSchedule`` constructor, each with its own
-        fields; the selected one is the schedule."""
+        """Create a schedule-type selector with controls for each type."""
         group = QtWidgets.QGroupBox("Amplitude schedule")
         outer = QtWidgets.QVBoxLayout(group)
         units_row = QtWidgets.QHBoxLayout()
@@ -334,9 +327,7 @@ class MultisweepDialog(QtWidgets.QDialog):
         return combo
 
     def _seed_schedule_from(self, amp):
-        """Select the radio button and fill the fields that make the schedule
-        of a previous call again. The spacing that the schedule records tells
-        a ramp from a list."""
+        """Populate controls from a previous amplitude schedule."""
         if isinstance(amp, AmplitudeSchedule):
             self.amp_units.set_units(amp.units)
             if amp.relative and amp.steps == (1.0,):
@@ -365,8 +356,7 @@ class MultisweepDialog(QtWidgets.QDialog):
 
     @staticmethod
     def _seed_range(amp, start, stop, steps, spacing) -> None:
-        """Fill the fields of a range from the first step, the last step, the
-        number of steps and the spacing of *amp*."""
+        """Populate range endpoints, step count, and spacing from a schedule."""
         start.setText(f"{amp.steps[0]:g}")
         stop.setText(f"{amp.steps[-1]:g}")
         steps.setText(str(len(amp.steps)))
@@ -465,8 +455,7 @@ class MultisweepDialog(QtWidgets.QDialog):
         return [float(part) for part in text.replace(",", " ").split()]
 
     def schedule(self) -> AmplitudeSchedule:
-        """Return the schedule of the selected radio button, in the selected
-        units. Raise an error if a field is not correct."""
+        """Return the selected amplitude schedule, raising errors for invalid fields."""
         kind = self._schedule_kind()
         units = self.amp_units.units()
         if kind == "single":
@@ -511,7 +500,7 @@ class MultisweepDialog(QtWidgets.QDialog):
         return {r.name: r.bias.power_dbm(scale) for r in self.catalog}, "dbm"
 
     def directions(self):
-        """One direction as a string, both as the sequence multisweep takes."""
+        """Return one direction as a string, or both directions as a tuple."""
         chosen = tuple(d for d, box in (("upward", self.upward_cb),
                                         ("downward", self.downward_cb))
                        if box.isChecked())
@@ -543,7 +532,7 @@ class MultisweepDialog(QtWidgets.QDialog):
             frequencies, module=self.module, amplitude=amplitude)
 
     def sweep_centers(self) -> dict[str, float] | None:
-        """Selected measurement centers, independent of catalog bias points."""
+        """Return selected sweep centres without changing catalog bias frequencies."""
         source = self.center_source_combo.currentData()
         if source == "catalog" or self.catalog is None:
             return None
@@ -574,11 +563,9 @@ class MultisweepDialog(QtWidgets.QDialog):
     # ── the live preview ─────────────────────────────────────────────────────
 
     def _refresh(self, *_args):
-        """Say what this call would do, and whether it can run at all.
+        """Update the schedule summary and validation messages.
 
-        Every number shown is one the schedule computed: ``validate`` for the
-        complaints and ``describe`` for the summary, so the dialog and the
-        driver cannot disagree about what was asked for.
+        Both are calculated by ``AmplitudeSchedule``, as in the measurement driver.
         """
         if not hasattr(self, "status_label"):
             return
@@ -759,9 +746,11 @@ class MultisweepDialog(QtWidgets.QDialog):
     # ── what the task is given ───────────────────────────────────────────────
 
     def get_parameters(self) -> dict | None:
-        """The keyword arguments of ``crs.multisweep``, or the loaded
-        container. ``dac_scale_setting_dbm`` is for the task: it sets the DAC
-        scale before the sweep, if the user changed it."""
+        """Return multisweep arguments or the loaded measurement container.
+
+        ``dac_scale_setting_dbm`` is used by the task to update the DAC scale
+        before measurement if the user changed it.
+        """
         if self.use_data_from_file:
             return self.loaded_container
         if self.dac_scale_field.edited:

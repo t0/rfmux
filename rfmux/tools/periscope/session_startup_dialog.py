@@ -73,12 +73,7 @@ def choose_session_root(parent, start_dir: str = "") -> str | None:
 
 
 def session_root(parent) -> str | None:
-    """
-    The folder new session folders are created in, asking once if needed.
-
-    Returns None if the user cancelled the first-run question, in which
-    case there is nowhere to create a session.
-    """
+    """Return the saved session root, requesting one if needed, or None if cancelled."""
     root = settings.get_session_root()
     if root and os.path.isdir(root):
         return root
@@ -353,7 +348,7 @@ class UnifiedStartupDialog(QtWidgets.QDialog):
         return group
     
     def _refresh_session_root_label(self):
-        """Say where the session folder will be created."""
+        """Display the folder where the session will be created."""
         root = settings.get_session_root()
         if root:
             self.session_root_label.setText(

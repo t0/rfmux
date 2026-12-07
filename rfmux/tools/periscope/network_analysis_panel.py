@@ -14,11 +14,10 @@ from .network_analysis_export import NetworkAnalysisExportMixin
 
 
 def _describe(candidate) -> str:
-    """A resonance marker's tooltip: what the finder measured, if it did.
+    """Format measured resonance properties for a marker tooltip.
 
-    A candidate accepted by hand carries no depth, width or Q -- it is a
-    frequency someone wants a tone at, not a dip anything measured -- so it
-    says that instead of three nans.
+    For a manually added frequency, indicate that no dip properties were
+    measured instead of displaying NaN values.
     """
     where = f"{candidate.frequency_hz / 1e6:.6f} MHz"
     if not np.isfinite(candidate.depth_db):
@@ -28,16 +27,10 @@ def _describe(candidate) -> str:
 
 
 class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, ScreenshotMixin):
-    """
-    Dockable panel for displaying network analysis results with real units support.
+    """Dockable network-analysis plots with unit conversion and resonance markers.
 
-    This panel can be wrapped in a QDockWidget for tabbed/floating display within
-    the main Periscope window. All functionality from the original NetworkAnalysisWindow
-    is preserved.
-    
-    Signals:
-        analysis_finished: Emitted once every module's sweep is in, so the
-            session can save the measurement.
+    ``analysis_finished`` is emitted when all module measurements complete
+    so the session can save the container.
     """
 
     analysis_finished = QtCore.pyqtSignal()
@@ -404,7 +397,7 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
         self.add_subtract_mode = checked
 
     def _clear_resonance_lines(self, module: int) -> None:
-        """Take every kept-resonance line off one module's plots."""
+        """Remove accepted-resonance lines from a module's plots."""
         plot_info = self.plots[module]
         for lines, plot in (('resonance_lines_mag', 'amp_plot'),
                             ('resonance_lines_phase', 'phase_plot')):
@@ -415,7 +408,7 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
 
     def _add_resonance_line(self, module: int, freq_hz: float,
                             tooltip: str = "") -> None:
-        """One kept resonance, marked on both of a module's plots."""
+        """Mark an accepted resonance on both plots."""
         plot_info = self.plots[module]
         pen = pg.mkPen(RESONANCE_LINE_COLOR, style=QtCore.Qt.PenStyle.DashLine)
         for lines, plot in (('resonance_lines_mag', 'amp_plot'),
@@ -427,19 +420,16 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
             plot_info[lines].append(line)
 
     def _add_resonance(self, module: int, freq_hz: float):
-        """Accept a resonance by hand: a dip the finder rejected, or a new one."""
+        """Restore a rejected candidate or add a frequency manually."""
         self._edit_search(module, lambda search: search.accept(
             freq_hz, frequencies=self.netanal_traces[module]["frequencies"]))
 
     def _remove_resonance(self, module: int, freq_hz: float):
-        """Reject the nearest resonance by hand. It stays in the search."""
+        """Move the nearest accepted resonance to the rejected list."""
         self._edit_search(module, lambda search: search.reject(freq_hz))
 
     def _edit_search(self, module: int, edit) -> None:
-        """Run one by-hand edit on a module's search, then redraw and re-save.
-
-        Update the stored search and save if the measurement has a file.
-        """
+        """Apply a manual search edit, redraw, and update the saved measurement."""
         search = self.resonance_searches.get(module)
         na_module_output = self._na_module_output(module)
         if module not in self.plots or search is None or na_module_output is None:
@@ -476,10 +466,9 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
             self._update_legends_for_unit_mode()
 
     def _update_legends_for_unit_mode(self):
-        """Label each module's trace with the power it was probed at.
+        """Label each measurement with its recorded drive amplitude.
 
-        A partial sweep carries no ``sweep_amplitude`` -- take_netanal writes it
-        with the finished trace -- so the label arrives when the sweep does.
+        The label is available after acquisition, when ``sweep_amplitude`` is stored.
         """
         for module, plot_info in self.plots.items():
             plot_info['amp_legend'].clear()
@@ -502,11 +491,7 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
             plot_info['phase_legend'].addItem(plot_info['phase_curve'], label)
     
     def _update_amplitude_labels(self, plot, module: int):
-        """Label the magnitude axis for what it is drawing.
-
-        The same labeller the multisweep grids use, so one measurement shown
-        in two panels says the same thing about its own axis.
-        """
+        """Update magnitude-axis labels using the shared unit and normalization rules."""
         magnitude_axis_labels(
             plot, self.unit_mode,
             self.normalize_magnitudes and UnitConverter.can_normalize(
@@ -522,7 +507,7 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
         self._update_legends_for_unit_mode()
 
     def _show_find_resonances_settings(self):
-        """Raise the finder's settings window; it outlives any one search."""
+        """Show the persistent resonance-search settings window."""
         self.find_resonances_settings.show()
         self.find_resonances_settings.raise_()
         self.find_resonances_settings.activateWindow()
@@ -573,11 +558,7 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
         self._show_status(f"Module {module}: {message}", ok=False)
 
     def draw_search(self, module: int, search) -> None:
-        """Show what one search found: dips kept, and dips thrown out.
-
-        Also the entry point for a netanal loaded from a file, whose search
-        came back out of the trace it was saved in.
-        """
+        """Display accepted and rejected candidates from a new or saved search."""
         if module not in self.plots:
             return
         self.resonance_searches[module] = search
@@ -592,14 +573,9 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
         self._update_multisweep_button_state(module)
 
     def _place_rejected(self, module: int) -> None:
-        """Mark the dips the search threw out, on the magnitude curve.
+        """Mark rejected candidates with crosses and rejection-reason tooltips.
 
-        Crosses rather than the full-height lines the kept ones get: a search
-        can reject many more candidates than it keeps, and the reason each one
-        went is in its tooltip.
-
-        The y positions are read off the trace in the panel's current units, so
-        a units change re-places them.
+        Marker positions are read from the magnitude data in the current units.
         """
         plot_info = self.plots[module]
         markers = plot_info['rejected_markers']
@@ -644,15 +620,13 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
             plots['phase_plot'].getPlotItem().setTitle(phase, color=pen_color)
 
     def _active_module(self) -> Optional[int]:
-        """This panel's module -- one Periscope controls one."""
+        """Return the panel's module number."""
         return self.module
 
     def mark_foreign_module(self, file_module: int) -> None:
-        """Say this file was taken on another module, and stop offering to measure.
+        """Disable measurement controls for data loaded from another module.
 
-        The file is shown as it is: nothing about it is rewritten, and neither
-        is the session's module. What goes away is every control that would
-        start a measurement from settings taken somewhere else.
+        The file contents and session module are unchanged.
         """
         self.is_foreign_module = True
         self.edit_params_btn.setEnabled(False)
@@ -667,14 +641,14 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
             ok=False)
 
     def _na_module_output(self, module: int) -> Optional[dict]:
-        """One module's output out of the container, as the finder wants it."""
+        """Return one module's network-analysis output from the container."""
         for na_module_output in self.netanal_container.values():
             if isinstance(na_module_output, dict) and na_module_output.get('module') == module:
                 return na_module_output
         return None
 
     def _show_status(self, message: str, *, ok: bool = True) -> None:
-        """Say what happened in the toolbar, and stop saying it after a while."""
+        """Display a temporary status message in the toolbar."""
         self.status_label.setText(message)
         colour = TABLEAU10_COLORS[2] if ok else TABLEAU10_COLORS[3]
         self.status_label.setStyleSheet(f"color: {colour};")
@@ -794,13 +768,9 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
         self._update_multisweep_button_state(module)
 
     def _dac_scale(self, module: int):
-        """What DAC full scale was worth for *module*'s trace, in dBm.
+        """Return the recorded DAC full-scale output power for the measurement.
 
-        The measurement's own number first: a loaded file may have been taken
-        on another board, and the scale that labels its amplitude is the one
-        it was measured at rather than whatever this session is connected to.
-        The live board's is the fallback, which is what a sweep still arriving
-        has.
+        The live board value is used if no measurement value is available.
         """
         na_module_output = self._na_module_output(module)
         if na_module_output is not None and na_module_output.get('dac_scale_dbm') is not None:
@@ -808,7 +778,7 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
         return self.dac_scales.get(module)
 
     def _magnitude(self, module: int, iq: np.ndarray) -> np.ndarray:
-        """|S21| of a measured sweep, in the units the panel is showing."""
+        """Return measured magnitude in the selected display units."""
         return UnitConverter.convert_amplitude(
             np.abs(iq), self.unit_mode, normalize=self.normalize_magnitudes,
             drive=(self.netanal_traces.get(module) or {}).get('sweep_amplitude'),
@@ -831,7 +801,7 @@ class NetworkAnalysisPanel(QtWidgets.QWidget, NetworkAnalysisExportMixin, Screen
             self.progress_bars[module].setValue(int(progress))
     
     def complete_analysis(self, module: int, container: dict):
-        """Take a module's finished measurement, and say when they are all in."""
+        """Store a completed module measurement and signal when all are complete."""
         # A union keyed by module identifier: each module's task returns a
         # container of its own; replace the output for a re-measured module.
         self.netanal_container.update(container)

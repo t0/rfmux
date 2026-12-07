@@ -415,17 +415,10 @@ class SessionManager(QtCore.QObject):
             print(f"[Session] Error opening folder: {e}")
     
     def load_file(self, file_path: str) -> Optional[Dict[str, Any]]:
-        """
-        Load data from a pickle file.
+        """Load a pickle through ``store`` and update its recorded file location.
 
-        Through ``store``, so a file that was moved is told where it now is and
-        an analysis re-saves it in place rather than beside itself.
-
-        Args:
-            file_path: Path to the pickle file to load
-
-        Returns:
-            Dictionary of loaded data, or None if load fails
+        Later saves update the opened file, including if it was moved or renamed.
+        If loading fails, None is returned.
         """
         try:
             return store.load(file_path)

@@ -51,10 +51,9 @@ _AUTOMATIC = "Automatic"
 
 
 class BiasSettingsPanel(AnalysisSettingsPanel):
-    """Bias finding's arguments, remembered between runs.
+    """Bias-finding settings retained between runs.
 
-    :meth:`get_parameters` returns them ready to splat into
-    :func:`~rfmux.tuning.bias.find_bias_points`.
+    ``get_parameters`` returns keyword arguments for ``find_bias_points``.
     """
 
     def __init__(self, parent=None):
@@ -86,7 +85,7 @@ class BiasSettingsPanel(AnalysisSettingsPanel):
         }
 
     def set_parameters(self, parameters: dict) -> None:
-        """Fill the boxes in, taking anything absent from the library."""
+        """Populate controls, using library defaults for missing parameters."""
         values = {**DEFAULTS, **PANEL_DEFAULTS, **parameters}
         for widget in self._inputs:
             widget.blockSignals(True)
@@ -133,10 +132,9 @@ class BiasSettingsPanel(AnalysisSettingsPanel):
     # ── what the measurement supports ────────────────────────────────────────
 
     def set_directions_swept(self, directions) -> None:
-        """Offer only the methods and directions *directions* can answer for.
+        """Enable methods and directions supported by the measurement.
 
-        Comparing two sweeps needs two sweeps: a one-direction measurement has
-        no hysteresis to look at. The choices that cannot work are taken away.
+        Hysteresis comparison requires both upward and downward sweep sections.
         """
         directions = list(directions or [])
         both = {"upward", "downward"} <= set(directions)
@@ -163,8 +161,7 @@ class BiasSettingsPanel(AnalysisSettingsPanel):
 
     @staticmethod
     def _set_item_enabled(combo, index: int, enabled: bool) -> None:
-        """Grey a combo entry out rather than removing it, so the list a user
-        learned does not change shape under them."""
+        """Enable or disable a combo-box item without changing the item order."""
         item = combo.model().item(index)
         item.setEnabled(enabled)
 
@@ -308,14 +305,13 @@ class BiasSettingsPanel(AnalysisSettingsPanel):
 
     @staticmethod
     def _select(combo, value) -> None:
-        """Select *value* silently, falling back to the first choice."""
+        """Select the value without emitting signals, or select the first choice."""
         combo.blockSignals(True)
         combo.setCurrentIndex(max(0, combo.findData(value)))
         combo.blockSignals(False)
 
     def _update_enabled(self):
-        """Only the group the chosen test runs is live, and only the distance
-        field its radio selects."""
+        """Enable the controls required by the selected method and distance option."""
         method = self.method_combo.currentData()
         self.derivative_group.setEnabled(method in ("both", "derivative"))
         self.hysteresis_group.setEnabled(method in ("both", "hysteresis"))

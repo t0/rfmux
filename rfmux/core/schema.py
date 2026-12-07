@@ -199,24 +199,12 @@ class CRS(hardware_map.HWMResource, tuber.TuberObject):
         )
 
     def index(self):
-        """A short, stable string naming this board, in the form 'crs0030'.
+        """Return a stable board identifier, preferring the serial number.
 
-        The identity of the board, not the route to it — which is why this
-        prefers the serial where ``tuber_hostname`` prefers the hostname. The
-        two answer different questions, and an explicit hostname that overrides
-        a serial for *connecting* does not make the board a different board.
-        The standard mock map carries both (``!CRS { serial: "0000", hostname:
-        "127.0.0.1" }``), and it should name itself after the serial that is
-        sitting right there.
-
-        A board with no serial is reachable — Periscope's "just type an IP"
-        path builds one (``tools/periscope/__main__.py:337``) — so the fallbacks
-        exist to keep this from rendering the word "None" into a dict key or a
-        filename. Each form says what identified it:
-
-            crs0030             a serial
-            crate001_slot3      a crate and slot
-            host127-0-0-1       a hostname, punctuation flattened to dashes
+        Examples are ``crs0030``, ``crate001_slot3``, and ``host127-0-0-1``.
+        Crate and slot are used if no serial is available, then hostname as a
+        fallback. Hostname punctuation is replaced with dashes. An explicit
+        connection hostname does not override a known serial number.
         """
 
         if self.serial:
@@ -260,14 +248,10 @@ class ReadoutModule(HWMResource):
         return "%s.%s(%r)" % (self.crs.__repr__(), self.__class__.__name__, self.module)
 
     def index(self):
-        """
-        A shorthand string representation for this readout module, in the form:
-        'crs0030_rmod1'
+        """Return the board identifier with a ``_rmod<N>`` module suffix.
 
-        Built from the board's own :meth:`CRS.index`, so a board with no serial
-        names itself by crate/slot or hostname rather than rendering "None".
-        The ``_rmod{N}`` suffix is constant across all of those forms, which is
-        the part anything grouping or parsing these should rely on.
+        For example, ``crs0030_rmod1``. The board identifier is provided by
+        :meth:`CRS.index`, including its fallbacks for boards without serials.
         """
 
         return f"{self.crs.index()}_rmod{self.module}"
@@ -385,16 +369,13 @@ class Wafer(HWMResource):
 
 
 class HWMResonator(HWMResource):
-    """Hardware-map ORM row for an individual MKID resonator.
+    """Hardware-map database row for one MKID resonator.
 
-    Named ``HWMResonator`` to keep it distinct from
-    ``rfmux.core.resonators.Resonator``, the plain value object measurement
-    code passes around. This one is a database row: it is loaded from a
-    hardware-map YAML/CSV, lives in a session, and is joined to a
-    ``ReadoutChannel`` through ``ChannelMapping``. Everything named after the
-    class follows it: the ``!HWMResonators`` YAML tag, the ``hwm_resonators``
-    wafer key, the ``hwm_resonator`` column in a ChannelMappings CSV, and the
-    ``hwm_resonators`` table.
+    This is distinct from ``rfmux.core.resonators.Resonator``, the tuning
+    value object. Hardware-map rows are loaded from YAML or CSV and linked
+    to ``ReadoutChannel`` through ``ChannelMapping``. Related names are
+    ``!HWMResonators`` in YAML, ``hwm_resonators`` in wafer data and the
+    database, and ``hwm_resonator`` in channel-mapping CSV files.
     """
 
     __tablename__ = "hwm_resonators"

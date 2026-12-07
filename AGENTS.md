@@ -78,6 +78,30 @@ this project have kept asking for.
 - **Leading underscore** for private/internal methods (`_helper_method`)
 - Minimal docstrings; prefer self-documenting code
 
+### Docstrings, Comments, and Messages
+
+- Use consistent, precise names for concepts. Describe common inputs in
+  ordinary language, such as "sweep section dictionaries."
+- State what the function does, including whether inputs are modified in
+  place. Use imperative wording for instructions to the caller.
+- Use active or passive voice according to what reads naturally. Avoid
+  making data or code concepts sound like actors. Prefer "If the residual
+  exceeds the limit, the fitted parameters are retained" to "Fits that
+  exceed the limit retain their parameters."
+- Explain options with conditions: "If False, it is constrained near zero"
+  rather than "False constrains it near zero."
+- Keep the opening focused on purpose and important effects. Put failure
+  details in notes or `Raises`. Error messages should identify the problem
+  and, where useful, explain how to correct it.
+- Prefer familiar words and complete explanations over compressed technical
+  phrasing. Concision means reducing the reader's effort, not merely the
+  word count. Remove decorative headers and comments that add no information.
+- Check descriptions against the implementation: units, defaults, affected
+  models, selection rules, ordering, and replacement behavior. For example,
+  distinguish a middle frequency sample from the midpoint of a frequency range.
+- Treat API changes separately from wording edits. Do not narrow supported
+  inputs just to simplify a type annotation; document common forms clearly.
+
 ### Periscope GUI Patterns
 
 **Panels** inherit from `QWidget + ScreenshotMixin`:
@@ -152,7 +176,10 @@ returns. Each module output carries `schema_version`, `measurement`, `module`,
 `dac_scale_dbm`, `call_params` and `results`.
 
 A multisweep's `results` is `{step: {direction: {name: sweep}}}`: amplitude
-step, sweep direction, resonator name. A sweep holds what was measured:
+step, sweep direction, resonator name. Use **sweep section** for one
+resonator's measurement at one amplitude in one direction; **sweep** alone
+can refer to a broader measurement, such as a full network analysis.
+Each sweep section holds what was measured:
 
 ```python
 {'channel', 'frequencies', 'iq_counts', 'iq_volts',

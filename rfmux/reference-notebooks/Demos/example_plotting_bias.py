@@ -160,7 +160,7 @@ def offset_khz(entry, frequencies=None):
 
 
 def _batches(items, batchlen):
-    """*items* cut into chunks of at most *batchlen*. Falsy means one chunk."""
+    """Split items into batches; if batchlen is zero or None, return one batch."""
     if not batchlen or batchlen >= len(items):
         return [items]
     return [items[start:start + batchlen] for start in range(0, len(items), batchlen)]
@@ -212,7 +212,7 @@ def _columns_for(batches, ncols):
 
 
 def _batch_title(title, what, count, batch_number, batch_count):
-    """What goes above the figure, plus which batch of how many it is."""
+    """Return the figure title with its batch number and total batch count."""
     if title is None:
         title = f"{what}: {count} resonator{'s' if count != 1 else ''}"
     if batch_count > 1:
@@ -241,7 +241,7 @@ def _section_names(ms_module_output):
 
 
 def _as_list(value):
-    """One item or many, always a list. ``None`` means "everything"."""
+    """Return a list of selected values, or None for all values."""
     if value is None:
         return None
     if isinstance(value, (str, int, np.integer)):
@@ -435,7 +435,7 @@ def _amplitude(entries):
 
 
 def _arc_quantity(quantity, entry):
-    """``(frequencies, values)`` for one of :data:`ARC_QUANTITIES`."""
+    """Return frequencies and values for the selected arc-speed quantity."""
     if quantity == "spikes":
         # What the detector looks for spikes in is the *difference* of the
         # normalized speed, on the midpoints of the pairs it differenced.
@@ -461,8 +461,8 @@ def plot_arc_speed_panels(
 ):
     """Plot arc speed, normalized speed or its difference per resonator.
 
-    With ``annotate=True``, arc speed gets a maximum marker and spikes get
-    markers on the strongest eligible peak–trough pair. Filled markers indicate
+    If ``annotate`` is True, the maximum arc speed or strongest eligible
+    peak–trough pair is marked, according to the selected quantity. Filled markers indicate
     detection; open markers indicate a pair below threshold. Normalized speed
     has no annotation.
 
@@ -471,11 +471,10 @@ def plot_arc_speed_panels(
 
     Args:
         ms_module_output: one module's output from ``multisweep``.
-        quantity: which of :data:`ARC_QUANTITIES` to draw. ``"arc_speed"`` is
-            what the ``iq_derivative`` frequency method maximizes;
-            ``"normalized_speed"`` is what the ``derivative`` bifurcation test
-            differentiates; ``"spikes"`` is that difference, which is what it
-            actually looks for spikes in.
+        quantity: One of :data:`ARC_QUANTITIES`. "arc_speed" is the quantity
+            maximized for bias-frequency selection. "normalized_speed" is
+            the range-normalized IQ speed used for bifurcation detection.
+            "spikes" shows differences between adjacent normalized speeds.
         names: which resonators to draw. ``None`` for the whole array.
         iterations: which amplitude steps to draw. ``None`` for all of them.
         direction: the sweep direction to draw.

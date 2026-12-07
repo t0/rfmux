@@ -1,8 +1,7 @@
-"""Calibrate the module's currently configured tones, from one sweep each.
+"""Calibrate configured tones using one sweep section per tone.
 
-For a board whose tones were set by something other than bias finding --
-the simulator biasing its own array, or tones set by hand -- so that their
-detectors can be read in hertz.
+This supports tones configured manually or by the simulator, allowing
+measured IQ changes to be converted to frequency shifts in Hz.
 """
 
 from __future__ import annotations
@@ -26,17 +25,19 @@ async def empirically_calibrate_df(
     save: bool | None = None,
     progress_callback=None,
 ) -> ResonatorCatalog:
-    """A catalog of the tones configured on *module*, each calibrated.
+    """Return a calibrated catalog of the tones configured on one module.
 
-    Every biased channel becomes a resonator at its tone's frequency and
-    amplitude, named from its frequency. One upward sweep of ``span_hz``
-    around each tone, at its own amplitude, gives the bias point its IQ slope
-    at the tone (and so ``df_calibration``), the sweep and its fits, and the
-    power it was measured at. ``crs.apply_bias`` then puts the tones back,
-    saving the catalog as a ``bias_catalog`` file when *save* says so (None
-    follows the autosave setting).
+    Each biased channel is represented by a resonator at its configured
+    frequency and amplitude, with a name derived from the frequency. An
+    upward sweep section of ``span_hz`` is measured around each tone at its
+    configured amplitude. IQ slopes at the tone frequency, the sweep section
+    and its fits, and the measured power are stored in the bias point.
 
-    Returns an empty catalog when no channel is biased.
+    The tones are then restored with ``crs.apply_bias``. If ``save`` is True,
+    the catalog is saved as a ``bias_catalog`` file. If False, it is not
+    saved. If None, saving is controlled by the autosave setting.
+
+    If no channels are biased, an empty catalog is returned.
     """
     channels = await get_biased_channels(crs, module)
     if not channels:

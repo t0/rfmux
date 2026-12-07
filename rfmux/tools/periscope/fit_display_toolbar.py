@@ -14,8 +14,7 @@ from .layouts import FlowLayout, labelled
 
 
 class FitDisplayToolbar(QtWidgets.QWidget):
-    """A fit tab's own toolbar: one model, and one set of amplitudes if it
-    draws more than one sweep."""
+    """Controls for the displayed fit model and optional amplitude selection."""
 
     #: Emitted when either choice changes, so the tab can redraw.
     display_changed = pyqtSignal()
@@ -46,37 +45,30 @@ class FitDisplayToolbar(QtWidgets.QWidget):
     # ── what is drawn ────────────────────────────────────────────────────────
 
     def get_model(self):
-        """The model to draw, or None if these sweeps carry no fits."""
+        """Return the selected model, or None if no models are available."""
         return self.model_combo.currentData()
 
     def get_amplitude(self):
-        """Which sweeps to draw: a step, ``BIAS_AMPLITUDE``, or ``ALL_AMPLITUDES``.
+        """Return the selected step, ``BIAS_AMPLITUDE``, or ``ALL_AMPLITUDES``.
 
-        A toolbar built without the control draws whatever it is given.
+        Without an amplitude control, all supplied sections are displayed.
         """
         if self.amplitude_combo is None:
             return ALL_AMPLITUDES
         return self.amplitude_combo.currentData()
 
     def set_models_fitted(self, models) -> None:
-        """Offer *models*, which are the ones the sweeps carry fits for.
-
-        What was fitted, not what the fit settings ask for: a measurement
-        loaded from a file was fitted by whatever fitted it, and one not yet
-        fitted has nothing to draw.
-        """
+        """Populate the model selector with models available in the measurement."""
         self._refill(self.model_combo,
                      [(model.capitalize(), model) for model in models],
                      self._wanted_model)
         self.model_combo.setEnabled(bool(models))
 
     def set_amplitude_choices(self, choices) -> None:
-        """Offer *choices*, as ``[(label, value), ...]``, keeping the current one.
+        """Populate the amplitude selector from ``(label, value)`` pairs.
 
-        A step means nothing until something has been swept at it, and "at
-        bias" nothing until something has chosen one, so the panel says which
-        of them this measurement has. A toolbar without the control ignores
-        them.
+        The current choice is retained when available. If this toolbar has no
+        amplitude control, the supplied choices are ignored.
         """
         if self.amplitude_combo is None:
             return
@@ -88,10 +80,10 @@ class FitDisplayToolbar(QtWidgets.QWidget):
         self._refill(self.amplitude_combo, choices, self._wanted_amplitude)
 
     def _refill(self, combo, choices, wanted) -> None:
-        """Rebuild *combo* on what a measurement has, back on *wanted*.
+        """Refill a selector and restore the requested choice.
 
-        Retain the requested choice across measurements. If unavailable, select
-        the first choice until a measurement contains the requested choice.
+        If unavailable, the first choice is selected temporarily. The requested
+        choice is retained for subsequent measurements.
         """
         before = combo.currentData()
         combo.blockSignals(True)

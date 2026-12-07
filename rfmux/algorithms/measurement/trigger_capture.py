@@ -252,9 +252,8 @@ async def trigger_capture(
         training.
     config : PulseCaptureConfig, optional
         Full detection configuration.  ``threshold_sigma`` (5.0),
-        ``end_sigma`` (1.5) and ``max_pulse_ms`` override individual
-        fields of it, so passing a config and one shortcut does what it
-        looks like.
+        ``end_sigma`` (1.5), and ``max_pulse_ms`` may be supplied to override
+        the corresponding fields.
     max_pulse_ms : float
         Longest pulse to expect.  Sizes the ring buffer and, through it,
         the noise-training and baseline windows — so it also determines
@@ -276,19 +275,15 @@ async def trigger_capture(
     trigger_basis : str
         ``"iq"`` tests the raw quadratures; ``"df"`` rotates each channel
         with its df calibration first and tests frequency and
-        dissipation.  A KID pulse moves the resonance frequency, so under
-        ``"df"`` it lies along one axis instead of being split between
-        two by an angle nothing controls -- worth up to sqrt(2) in
-        threshold, and more once the edge test is included.  Needs a
-        calibration: channels without one stay on ``"iq"``.  The samples
-        are stored in whichever basis they were triggered in, and the
-        file records which.
+        dissipation. A calibration is required for frequency-basis
+        detection; channels without one are detected in the IQ basis.
+        Samples are stored in the detection basis, which is recorded
+        in the file.
     on_noise : callable, optional
         Called once noise training completes and detection starts: with
         the noise statistics for ``"slow"`` and ``"fast"``, and with the
-        stream name first for ``"both"``.  A caller that has to start
-        something else at that moment (another recorder of the same
-        stretch) hooks it here.
+        stream name first for ``"both"``. Use this callback to synchronize
+        another recorder with the start of detection.
     verbose : bool
         Print progress.  Set False for scripted use.
 

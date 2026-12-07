@@ -41,14 +41,15 @@ class BiasPoint:
     scale in (0, 1]. The object is frozen; retune with
     ``Resonator.update_bias_point`` to clear calibration fields automatically.
 
-    ``bias_sweep`` holds the trace used for calibration: frequency in Hz,
-    complex IQ in volts, sweep centre, amplitude, direction, and the fits of
-    that sweep. Its keys are listed in ``BIAS_SWEEP_KEYS``.
+    ``bias_sweep`` contains the sweep section used for calibration:
+    frequencies in Hz, complex IQ in volts, sweep centre, amplitude,
+    direction, and fits. Its keys are listed in ``BIAS_SWEEP_KEYS``.
 
-    ``bias_power_dbm`` is the tone's power at the output, measured with the
-    sweep it was chosen from. ``crs.apply_bias`` keeps this power when the DAC
-    scale has changed since, recomputing the amplitude. ``flagged_kind`` and
-    ``flagged_because`` say why bias finding doubted this choice, or are None.
+    ``bias_power_dbm`` is the output power recorded with the calibration
+    sweep section. If the DAC scale changes, the amplitude is recalculated
+    by ``crs.apply_bias`` to preserve that power. Concerns about the selected
+    bias point are recorded in ``flagged_kind`` and ``flagged_because``;
+    both are None if no concern was found.
     """
 
     frequency_hz: float
@@ -157,7 +158,7 @@ class BiasPoint:
     def quantize(self) -> BiasPoint:
         """Return a copy with its frequency rounded to the hardware tone grid.
 
-        Bias points normally quantize at construction. Use this for a point built
+        Bias frequencies are normally quantized at construction. Use this for a point built
         with ``bias_frequency_quantized=False``. Calibration and the quantization
         setting are preserved; future updates still follow that setting.
         """
@@ -240,17 +241,17 @@ class ResonatorCatalog:
         min_separation_hz: float | None = None,
         name: str | None = None,
     ):
-        """
+        """Create a catalog for one readout module.
+
         Args:
-            resonators: the members; names and channels must be unique.
-            module: the readout module these channel numbers refer to.
-            min_separation_hz: reject bias frequencies this close together or
-                closer. The default, ``None``, allows any spacing, including
-                none at all; 0.0 rejects only exactly equal frequencies. See
-                ``_check_frequency``.
-            name: what this catalog is — an array, a wafer, a cooldown — for
-                your own bookkeeping. Free-form. Defaults to
-                ``"module <module>"``.
+            resonators: Members with unique names and channel numbers.
+            module: Readout module for these channels.
+            min_separation_hz: Minimum allowed spacing between bias frequencies.
+                Frequencies at or below this separation are rejected. If None,
+                spacing is not checked. If zero, only equal frequencies are
+                rejected. The check is applied when members are added.
+            name: Optional label for the array, wafer, or measurement session.
+                Defaults to ``"module <module>"``.
         """
         if min_separation_hz is not None and min_separation_hz < 0:
             raise ValueError(
@@ -398,7 +399,7 @@ class ResonatorCatalog:
         return name in self._by_name
 
     def __delitem__(self, name: str):
-        """``del catalog[name]`` — ``remove`` without the returned resonator."""
+        """Remove the named resonator without returning it."""
         self.remove(name)
 
     def by_channel(self, channel: int) -> Resonator:
@@ -412,8 +413,8 @@ class ResonatorCatalog:
     ) -> list[Resonator]:
         """Return members sorted by bias frequency or hardware channel.
 
-        Frequency order is the default. Channels keep their assigned numbers
-        when resonators are retuned or removed, so the orders may differ.
+        Frequency order is the default. Channel assignments are unchanged when
+        resonators are retuned or removed, so channel order may differ.
         """
         if order == "frequency":
             key = lambda r: r.bias.frequency_hz  # noqa: E731
@@ -424,7 +425,7 @@ class ResonatorCatalog:
         return sorted(self._by_name.values(), key=key)
 
     def names(self, order: Literal["frequency", "channel"] = "frequency") -> list[str]:
-        """The resonator names, low bias frequency first. See ``resonators``."""
+        """Return resonator names in increasing bias-frequency order."""
         return [r.name for r in self.resonators(order)]
 
     def remove(self, name: str) -> Resonator:
@@ -503,8 +504,8 @@ class ResonatorCatalog:
     def from_dict(cls, d: dict, **kwargs) -> ResonatorCatalog:
         """Rebuild a catalog from ``to_dict`` output.
 
-        Restore the saved name and separation rule unless overridden by keyword
-        arguments. Missing values use the constructor defaults.
+        The saved name and separation rule are restored unless overridden by
+        keyword arguments. Constructor defaults are used for missing values.
 
         Construction checks frequency spacing again. Loading can therefore fail
         if members were retuned closer together after the catalog was built.

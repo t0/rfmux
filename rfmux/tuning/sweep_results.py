@@ -1,8 +1,9 @@
 """Pack and read network analysis and multisweep results.
 
-Both measurements return ``{module_id: module_output}``. Each module output records the
-measurement type, module, DAC scale, call parameters, and results. A network
-analysis holds one trace; a multisweep holds ``results[step][direction][name]``.
+Both measurements return ``{module_id: module_output}``. The measurement
+type, module, DAC scale, call parameters, and results are recorded for each
+module. A network analysis contains one frequency scan; multisweep sections
+are stored under ``results[step][direction][name]``.
 
 The readers below take one module's multisweep output.
 """
@@ -307,11 +308,11 @@ def _refuse_netanal(obj) -> None:
 def collect_amplitude_iterations_for(
     ms_module_output: Mapping, name: str
 ) -> dict:
-    """Return all measured sweeps for one resonator.
+    """Return all measured sweep sections for one resonator.
 
-    The result is ``{iteration: {direction: sweep}}`` in acquisition order,
-    which may differ from amplitude order. Sweep dictionaries are shared
-    with the input. Raise KeyError if the name was not swept.
+    The result is ``{iteration: {direction: section}}`` in acquisition order,
+    which may differ from amplitude order. Section dictionaries are shared
+    with the input. If the name was not measured, KeyError is raised.
     """
     _refuse_container(ms_module_output)
     _refuse_netanal(ms_module_output)
@@ -342,20 +343,19 @@ def collect_amplitude_iterations_for(
 def get_amplitudes_at_iteration(
     ms_module_output: Mapping, iteration: int
 ) -> dict:
-    """What every sweep was probed at on one iteration.
+    """Return each resonator's measured amplitude at one amplitude step.
 
-    Reads each sweep's own ``sweep_amplitude`` rather than a stored copy, which
-    is why the packed dict does not carry one.
+    Amplitudes are read from each sweep section's ``sweep_amplitude`` field.
 
     Args:
-        ms_module_output: one module's output from ``multisweep``.
-        iteration: which amplitude iteration.
+        ms_module_output: Output of a multisweep measurement for one module.
+        iteration: Amplitude-step index.
 
     Returns:
-        dict: ``{name: amplitude}`` in normalized DAC units.
+        dict: ``{name: amplitude}`` in fractions of DAC full scale.
 
     Raises:
-        KeyError: if there is no such iteration.
+        KeyError: The amplitude step is not present.
     """
     _refuse_container(ms_module_output)
     _refuse_netanal(ms_module_output)
@@ -376,18 +376,23 @@ def get_amplitudes_at_iteration(
 def find_iteration_matching_amplitude(
     ms_module_output: Mapping, name: str, amplitude: float | None = None
 ) -> tuple[dict, int]:
-    """Return the measured step nearest a resonator's target amplitude.
+    """Return the measured step closest to a resonator's target amplitude.
 
-    ``amplitude`` is in fractions of DAC full scale. If omitted, use the
-    resonator's bias amplitude from the catalog in ``call_params``.
-    Matching is per resonator because amplitudes can differ within a step.
+    ``amplitude`` is a fraction of DAC full scale. If None, the resonator's
+    bias amplitude from the catalog in ``call_params`` is used. Matching is
+    performed separately for each resonator because amplitudes may differ
+    within a step.
 
-    Return ``({direction: sweep}, iteration)``. There is no maximum matching
-    distance; inspect a returned sweep's ``sweep_amplitude`` if needed.
-    Equal-distance matches use the first step in acquisition order.
+    The result is ``({direction: section}, iteration)`` with the original
+    sweep section dictionaries. There is no maximum allowed difference from
+    the target amplitude. Check ``sweep_amplitude`` in the returned sections
+    if a tolerance is required. If two steps are equally close, the first
+    acquired step is selected.
 
-    Raise KeyError if the name was not swept or the recorded catalog lacks
-    its bias amplitude, or ValueError if no amplitude can be matched.
+    Raises:
+        KeyError: The name was not measured or its recorded bias amplitude
+            is missing.
+        ValueError: No amplitude can be matched.
     """
     collected = collect_amplitude_iterations_for(ms_module_output, name)
     iteration = _iteration_matching_amplitude(

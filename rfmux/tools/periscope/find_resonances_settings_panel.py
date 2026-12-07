@@ -23,10 +23,10 @@ _NO_LIMIT = "No limit"
 
 
 class FindResonancesSettingsPanel(AnalysisSettingsPanel):
-    """The finder's arguments, remembered between searches.
+    """Resonance-search settings retained between runs.
 
-    :meth:`get_parameters` returns them ready to splat into
-    :func:`~rfmux.tuning.find_resonances.find_resonances_in_netanal`.
+    ``get_parameters`` returns keyword arguments for
+    ``find_resonances_in_netanal``.
     """
 
     def __init__(self, parent=None):
@@ -44,7 +44,7 @@ class FindResonancesSettingsPanel(AnalysisSettingsPanel):
     # ── the arguments ────────────────────────────────────────────────────────
 
     def _read_parameters(self) -> dict:
-        """The finder's keyword arguments, as the boxes have them."""
+        """Return resonance-search arguments from the controls."""
         expected = self.expected_resonances_spin.value()
         return {
             "min_dip_depth_db": self.min_dip_depth_spin.value(),
@@ -59,7 +59,7 @@ class FindResonancesSettingsPanel(AnalysisSettingsPanel):
         }
 
     def set_parameters(self, parameters: dict) -> None:
-        """Fill the boxes in, taking anything absent from the library."""
+        """Populate controls, using library defaults for missing parameters."""
         values = {**DEFAULTS, **parameters}
         for name, previous_name in (("fmin", "min_frequency_hz"),
                                     ("fmax", "max_frequency_hz")):

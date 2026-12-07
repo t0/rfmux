@@ -43,10 +43,9 @@ NBINS = 30
 
 
 class FitHistogramsTab(QtWidgets.QWidget):
-    """A scatter of ``fr`` and a histogram per parameter, over a whole module.
+    """Fitted resonance frequencies and parameter histograms for one module.
 
-    :meth:`show_sweeps` hands it one module's multisweep output; it redraws
-    itself when its toolbar's model or amplitude choice changes.
+    Plots are updated when the toolbar's model or amplitude selection changes.
     """
 
     def __init__(self, parent=None):
@@ -69,10 +68,10 @@ class FitHistogramsTab(QtWidgets.QWidget):
 
     def show_sweeps(self, ms_module_output, amplitude_to_color, dark_mode: bool,
                     bias_by_name: dict) -> None:
-        """Draw one module's multisweep output with the grids' amplitude colours.
+        """Display one module's fits using the sweep-grid amplitude colours.
 
-        *bias_by_name* is ``{name: BiasFinding}``, which is what the toolbar's
-        "at bias" choice means: a different step for each resonator.
+        ``bias_by_name`` maps names to ``BiasFinding`` objects for selecting a
+        potentially different bias step for each resonator.
         """
         self._sweeps = ms_module_output
         self._amplitude_to_color = amplitude_to_color
@@ -81,7 +80,7 @@ class FitHistogramsTab(QtWidgets.QWidget):
         self.redraw()
 
     def redraw(self) -> None:
-        """Rebuild every plot from the block, at the toolbar's choices."""
+        """Redraw the plots using the current model and amplitude selections."""
         model = self.toolbar.get_model()
         if self._sweeps is None or model not in HISTOGRAM_PARAMS:
             self._clear()
@@ -105,16 +104,14 @@ class FitHistogramsTab(QtWidgets.QWidget):
             self._draw_histogram(plot, kept, param, edges)
 
     def _iterations(self):
-        """The amplitude step to read, or None for every one of them."""
+        """Return the selected amplitude step, or None for all steps."""
         choice = self.toolbar.get_amplitude()
         return choice if isinstance(choice, int) else None
 
     def _at_chosen_amplitude(self, rows: list) -> list:
-        """Narrow *rows* to the "at bias" choice, which no step filter can express.
+        """Select rows at each resonator's bias step.
 
-        Each resonator is biased at its own step, so this is a filter per row
-        rather than per measurement -- and it selects nothing until a bias has
-        been found.
+        If no bias has been found, no rows are selected.
         """
         if self.toolbar.get_amplitude() != BIAS_AMPLITUDE:
             return rows
@@ -123,12 +120,10 @@ class FitHistogramsTab(QtWidgets.QWidget):
                 and self._bias_by_name[row["name"]].iteration == row["iteration"]]
 
     def _say_what_is_drawn(self, kept: list, rows: list, model: str) -> None:
-        """How many fits are on screen, and how many were left off.
+        """Show the number of displayed and excluded fits.
 
-        A fit the fitter rejected is not binned -- a parameter it converged on
-        and then disowned would move the distribution without being a
-        measurement of anything -- so the count says it is missing rather than
-        the histogram quietly being short.
+        Rejected fits are excluded from the histograms even if fitted parameters
+        were retained.
         """
         resonators = len({row["name"] for row in kept})
         message = (f"{len(kept)} {model} fits over {resonators} resonators"
@@ -141,7 +136,7 @@ class FitHistogramsTab(QtWidgets.QWidget):
     # ── the plots ────────────────────────────────────────────────────────────
 
     def _draw_fr(self, plot, rows: list) -> None:
-        """Frequency span in ascending order, coloured by each fit's Qr."""
+        """Plot fitted frequencies in increasing order, coloured by fitted Qr."""
         plot.clear()
         rows = sorted(rows, key=lambda row: row["params"]["fr"])
         qr = np.asarray([row["params"].get("Qr", np.nan) for row in rows])
@@ -177,11 +172,7 @@ class FitHistogramsTab(QtWidgets.QWidget):
         plot.setToolTip("Sorted fitted frequencies, coloured by Qr.")
 
     def _draw_histogram(self, plot, rows: list, param: str, log_edges) -> None:
-        """One parameter binned, one outline per drive amplitude.
-
-        At bias, resonators can have different drive amplitudes; each drive
-        retains its colour from the sweep grids.
-        """
+        """Plot a parameter histogram per amplitude, using the sweep-grid colours."""
         logarithmic = param in LOG_PARAMS
         plot.clear()
         plot.setLogMode(x=logarithmic, y=False)
@@ -218,11 +209,9 @@ class FitHistogramsTab(QtWidgets.QWidget):
                 labelOpts={"position": 0.9, "color": TABLEAU10_COLORS[3]}))
 
     def _shared_log_edges(self, rows: list, params) -> np.ndarray | None:
-        """One set of log bins spanning every quality factor on the tab.
+        """Return common logarithmic bins for the quality-factor histograms.
 
-        Shared so that Qr, Qc and Qi are read against each other: on separate
-        bins, three distributions of different widths all fill their axis and
-        look alike.
+        Shared bin edges allow the widths of the distributions to be compared.
         """
         values = np.concatenate(
             [self._placeable(rows, param, True)
@@ -239,7 +228,7 @@ class FitHistogramsTab(QtWidgets.QWidget):
 
     @staticmethod
     def _edges(values: np.ndarray) -> np.ndarray | None:
-        """Linear bins over *values*, or None if there is nothing to bin."""
+        """Return linear bin edges, or None if there are no values."""
         if values.size < 2:
             return None
         low, high = float(values.min()), float(values.max())
@@ -249,7 +238,7 @@ class FitHistogramsTab(QtWidgets.QWidget):
 
     @classmethod
     def _placeable(cls, rows: list, param: str, logarithmic: bool) -> np.ndarray:
-        """The values of *param* an axis can actually hold."""
+        """Return parameter values valid for the histogram axis."""
         values = cls._values(rows, param)
         keep = np.isfinite(values)
         if logarithmic:
@@ -262,7 +251,7 @@ class FitHistogramsTab(QtWidgets.QWidget):
                            if param in row["params"]], dtype=float)
 
     def _by_amplitude(self, rows: list) -> dict:
-        """``{amplitude: rows}``, in the order the colour scale runs."""
+        """Group fit rows by amplitude in colour-scale order."""
         by_amplitude: dict = {}
         for row in rows:
             by_amplitude.setdefault(row["amplitude"], []).append(row)
@@ -270,7 +259,7 @@ class FitHistogramsTab(QtWidgets.QWidget):
                 for amplitude in sorted(by_amplitude, key=lambda a: (a is None, a))}
 
     def _colour(self, amplitude):
-        """The colour the grids give this drive, or the foreground otherwise."""
+        """Return the amplitude colour, or the foreground colour if unavailable."""
         return self._amplitude_to_color.get(amplitude, self._foreground())
 
     # ── construction ─────────────────────────────────────────────────────────
@@ -294,7 +283,7 @@ class FitHistogramsTab(QtWidgets.QWidget):
         layout.addWidget(scroll)
 
     def _lay_out(self, count: int) -> None:
-        """Show *count* plots in two columns, making any that do not exist yet."""
+        """Arrange the requested plots in two columns, creating plots as needed."""
         while self._grid.count():
             self._grid.takeAt(0)
         while len(self._plots) < count:

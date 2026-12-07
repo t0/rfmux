@@ -1,10 +1,10 @@
 """Define the probe amplitude for each resonator at each multisweep step.
 
 Pass an :class:`AmplitudeSchedule` as ``crs.multisweep(catalog, amp=schedule)``.
-The plain constructor gives one step; ``multiplicative``, ``ramp``, and
-``explicit`` build sequences. An amplitude is a fraction of DAC full scale.
-With ``units="dbm"``, an amplitude is a power in dBm. The schedule converts
-dBm with the module's DAC scale when it resolves the steps.
+Use the constructor for one step, or ``multiplicative``, ``ramp``, and
+``explicit`` for multiple steps. Amplitudes are fractions of DAC full scale
+unless ``units="dbm"`` is specified. Values in dBm are converted using the
+module's DAC scale when the schedule is resolved.
 
 Steps are numbered from zero. Each step can be swept in one or both frequency
 directions; direction is chosen by the driver, independently of the schedule.
@@ -74,8 +74,7 @@ _MAX_NAMED = 4
 
 
 def _named(names: Sequence[str]) -> str:
-    """``BOTA, KOZR (and 3 more)`` — bounded, so a 500-resonator array's
-    error message stays readable."""
+    """Return a short list of names, with the number omitted if truncated."""
     shown = ", ".join(names[:_MAX_NAMED])
     extra = len(names) - _MAX_NAMED
     return f"{shown} (and {extra} more)" if extra > 0 else shown
@@ -90,14 +89,17 @@ def resolve_amplitudes(
     what: str,
     of: str = "sections",
 ) -> dict[str, float]:
-    """Return one amplitude per name from a scalar, mapping, sequence, or None.
+    """Return an amplitude for each name, without changing units.
 
-    None uses ``defaults`` and raises if no defaults are available. A scalar
-    applies to every name. A mapping must contain exactly the supplied names.
-    Sequences must match the number of names and require ``allow_sequence``;
-    catalog callers disable them to avoid depending on catalog order.
+    If the input is None, ``defaults`` is used; an error is raised if no
+    defaults are available. A single number is applied to every name. A
+    name-to-amplitude dictionary must contain exactly the supplied names.
+    Lists or tuples must have one value per name and are accepted only if
+    ``allow_sequence`` is True. They are disabled for catalogs to avoid
+    ambiguity about resonator order.
 
-    ``what`` names the argument in error messages; ``of`` describes the items.
+    ``what`` identifies the argument in error messages; ``of`` describes
+    the items.
     """
     names = list(names)
 
@@ -150,7 +152,7 @@ def resolve_amplitudes(
 
 @dataclass(frozen=True, slots=True)
 class AmplitudeStep:
-    """Amplitudes for one multisweep step, keyed by sweep-section name."""
+    """Amplitudes for one multisweep step, keyed by sweep section name."""
 
     step: int  # execution order, 0-based
     amplitudes: dict[str, float]  # normalized DAC units, by section name
@@ -229,11 +231,11 @@ def _build_steps(
 class AmplitudeSchedule:
     """Set the probe amplitude for each resonator at each sweep step.
 
-    Relative schedules multiply each resonator's ``base`` by each value in
-    ``steps``. Absolute schedules use the step values directly as amplitudes.
-    ``units`` gives the units of the base or of the absolute steps. The
-    units are fractions of DAC full scale, or dBm at the output. Factors have
-    no units.
+    For relative schedules, each resonator's base amplitude is multiplied
+    by the factors in ``steps``. For absolute schedules, step values are
+    used directly. The base or absolute amplitudes may be specified as
+    fractions of DAC full scale or output power in dBm. Multiplicative
+    factors are dimensionless.
 
     Use the constructor for one step::
 
@@ -362,9 +364,10 @@ class AmplitudeSchedule:
             stop: amplitude of the last step.
             nsteps: how many steps, inclusive of both ends.
             spacing: ``"log"`` gives equal dB steps. This is the default.
-                ``"linear"`` gives equal amplitude steps. The spacing applies
-                to the amplitude in the two units. Thus the steps of a dBm
-                ramp do not change with the DAC scale.
+                With ``"linear"``, the steps are equally spaced in linear
+                amplitude. For dBm inputs, endpoints are converted to linear
+                amplitude before spacing and back to dBm afterward. The
+                resulting dBm steps do not depend on the DAC scale.
             units: ``"normalized"`` or ``"dbm"``.
         """
         if amplitude_units(units) == "dbm":
@@ -494,11 +497,9 @@ class AmplitudeSchedule:
         self, target: ResonatorCatalog | Sequence[str],
         dac_scale_dbm: float | None = None,
     ) -> tuple[list[str], list[dict[str, float]], list[float | None]]:
-        """Return the names, the normalized amplitudes of each step, and the
-        factor of each step.
+        """Return names, normalized amplitudes per step, and step factors.
 
-        :meth:`resolve_steps`, :meth:`validate` and :meth:`describe` use this
-        method. Thus the three methods always agree.
+        This shared calculation is used for resolution, validation, and display.
         """
         names, defaults, allow_sequence = self._resolve_targets(target)
 
@@ -527,24 +528,22 @@ class AmplitudeSchedule:
         self, target: ResonatorCatalog | Sequence[str],
         dac_scale_dbm: float | None = None,
     ) -> list[AmplitudeStep]:
-        """The numbered amplitude steps, resolved against what is being swept.
+        """Resolve the schedule into numbered amplitude steps.
 
         Args:
-            target: a :class:`~rfmux.core.resonators.ResonatorCatalog`, or the
-                names of the sweep sections when there is no catalog — for a bare
-                ``center_frequencies`` sweep, the same names ``multisweep``
-                will key its results by (``S0001…`` by default).
-            dac_scale_dbm: the DAC scale at the output of the module. A dBm
-                schedule uses it to convert its amplitudes.
+            target: A :class:`~rfmux.core.resonators.ResonatorCatalog`, or a list
+                of sweep section names for measurements without a catalog.
+                These must match the result keys, such as ``S0001``.
+            dac_scale_dbm: DAC full-scale output power in dBm. Required to
+                convert a schedule specified in dBm.
 
         Returns:
-            list[AmplitudeStep]: one per amplitude, in measurement order.
+            list[AmplitudeStep]: One entry per step, in measurement order.
 
         Raises:
-            ValueError: if a resolved amplitude is not in (0, 1], if a
-                base mapping does not name each sweep, or if a dBm schedule
-                has no DAC scale. The method checks all the steps before the
-                measurement starts.
+            ValueError: An amplitude is outside (0, 1], a base dictionary does
+                not contain every name, or a dBm schedule has no DAC scale.
+                All steps are checked before any are returned.
         """
         names, per_step, factors = self._amplitudes_per_step(target, dac_scale_dbm)
 
@@ -597,10 +596,9 @@ class AmplitudeSchedule:
     ) -> dict:
         """Return step counts and amplitude ranges for display.
 
-        Include power ranges when you give ``dac_scale_dbm``. A dBm schedule
-        needs ``dac_scale_dbm``. This method resolves the amplitudes, but it
-        does not check their range. Use :meth:`validate` to check the settings
-        before you show a preview.
+        Power ranges are included if ``dac_scale_dbm`` is supplied. It is
+        required for a dBm schedule. Amplitudes are resolved but their range is
+        not checked here. Use :meth:`validate` before displaying a preview.
         """
         names, per_step, factors = self._amplitudes_per_step(target, dac_scale_dbm)
         flat = [a for amplitudes in per_step for a in amplitudes.values()]
@@ -638,11 +636,10 @@ class AmplitudeSchedule:
         n_directions: int = 1,
         dac_scale_dbm: float | None = None,
     ) -> list[tuple[str, str]]:
-        """Return ``(severity, message)`` pairs for errors, warnings, and step counts.
+        """Return ``(severity, message)`` pairs describing schedule validation.
 
-        Convert ValueError and TypeError from amplitude resolution into error
-        messages. Also report amplitudes that are not correct and steps that
-        repeat. A dBm schedule needs ``dac_scale_dbm``.
+        Amplitude-resolution errors, out-of-range amplitudes, repeated steps,
+        and step counts are reported. A dBm schedule requires ``dac_scale_dbm``.
         """
         try:
             names, per_step, factors = self._amplitudes_per_step(
@@ -673,7 +670,7 @@ class AmplitudeSchedule:
     # ─── persistence ─────────────────────────────────────────────────────────
 
     def to_dict(self) -> dict:
-        """Plain builtins, for the provenance block of a driver's output."""
+        """Return schedule settings as plain Python values for saving."""
         if isinstance(self.base, Mapping):
             base = {str(k): float(v) for k, v in self.base.items()}
         elif isinstance(self.base, (list, tuple, np.ndarray)):

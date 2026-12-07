@@ -4,8 +4,9 @@ By default, new measurements go into ``~/rfmux_data/ipy_session_YYYYMMDD``.
 Use ``set_output_directory(path)`` to save directly in a chosen folder for
 this Python session; ``set_output_directory(None)`` restores the dated layout.
 
-Saved blocks carry their path in ``file_metadata``, so fitting or bias finding
-can update the same file. Payloads contain builtins and NumPy arrays; convert
+The saved path is recorded in ``file_metadata`` so the same file can be
+updated after fitting or bias finding. Files contain Python values and
+NumPy arrays; convert
 rfmux objects with ``to_dict()`` before saving.
 """
 
@@ -92,11 +93,11 @@ def set_output_directory(directory: Path | str | None) -> None:
 
 
 def session_directory(*, create: bool = True) -> Path:
-    """The active output folder, made if requested and it isn't there.
+    """Return the active output folder, creating it if requested.
 
-    An explicit :func:`set_output_directory` destination is used directly.
-    Otherwise use today's dated folder under :func:`output_directory`;
-    a kernel left open overnight switches to the next day's folder.
+    A destination set with :func:`set_output_directory` is used directly.
+    Otherwise, the folder is dated using the current day under
+    :func:`output_directory`, including if the session spans midnight.
     """
     folder = output_directory()
     if _output_directory is None:
@@ -123,20 +124,20 @@ def autosave_enabled() -> bool:
 
 
 def set_autosave(enabled: bool | None) -> None:
-    """Turn automatic saving on or off for the rest of this Python session.
+    """Set automatic saving for this Python session.
 
-    ``None`` hands the decision back to the environment and config file. A
-    ``save=`` argument on an individual call beats this either way.
+    If None, the environment and configuration settings are used. An explicit
+    ``save`` argument on a measurement or analysis call overrides this setting.
     """
     global _autosave
     _autosave = None if enabled is None else bool(enabled)
 
 
 def set_created_by(who: str | None) -> None:
-    """Declare what is driving these measurements, for ``file_metadata``.
+    """Set the tool name recorded in ``file_metadata``.
 
-    Defaults to ``"ipython"`` or ``"script"`` when not explicitly set.
-    Periscope and the CLI set their names to identify the tool in saved files.
+    If not set, "ipython" or "script" is recorded. Periscope and the CLI set
+    their own names.
     """
     global _created_by
     _created_by = who
@@ -275,8 +276,8 @@ def maybe_save(
 ) -> Path | None:
     """Save when requested, using the autosave setting when ``save`` is None.
 
-    On a write failure, warn and return None. The caller still has the data
-    in memory and can retry with :func:`save`.
+    If writing fails, a warning is issued and None is returned. The data
+    remain available in memory and can be saved again with :func:`save`.
     """
     if save is False:
         return None
@@ -297,7 +298,7 @@ def maybe_save(
 
 
 def saved_path(data) -> Path | None:
-    """Where ``data`` was last written, or ``None`` if it never has been."""
+    """Return the last saved path for ``data``, or None if it has not been saved."""
     recorded = _metadata_of(data).get("path")
     return Path(recorded) if recorded else None
 
@@ -324,15 +325,16 @@ def plain(value):
 
 
 def _now() -> datetime.datetime:
-    """One place to get the time, so tests have one place to freeze it."""
+    """Return the current time through a shared helper for testing."""
     return datetime.datetime.now()
 
 
 def _filename(measurement_type: str, label: str | None, when) -> str:
-    """``{type}_{YYYYMMDD}_{HHMMSS}_{label}.pkl``, label and all if there is one.
+    """Build a timestamped filename with an optional label.
 
-    The date is in the name as well as on the folder, so a file still says when
-    it was taken after being copied out of the folder that said so.
+    The format is ``{type}_{YYYYMMDD}_{HHMMSS}_{label}.pkl``. The label is
+    omitted if not supplied. The date is included so it remains available
+    if the file is moved to another folder.
     """
     parts = [measurement_type, when.strftime("%Y%m%d_%H%M%S")]
     if label:
@@ -383,10 +385,10 @@ def _stamp(data, *, measurement_type, path, label, module, created) -> None:
 
 
 def _metadata_of(data) -> dict:
-    """The first ``file_metadata`` block in ``data``, or an empty dict.
+    """Return the first module's file metadata, or an empty dictionary.
 
-    First rather than all: every block in one file carries the same path and
-    label, duplicated so that nobody has to index up a level to find them.
+    The path and label are recorded in every module output so each can be
+    saved separately. Only the first metadata entry is needed here.
     """
     for block, _ in _blocks(data, module=None):
         metadata = block.get(METADATA_KEY)
@@ -435,7 +437,7 @@ def _blocks(data, module):
 
 
 def _who() -> str:
-    """Whether this is a notebook or a script, unless something said otherwise."""
+    """Return the configured tool name, or infer "ipython" or "script"."""
     if _created_by is not None:
         return _created_by
     try:
@@ -446,7 +448,10 @@ def _who() -> str:
 
 
 def _version() -> str:
-    """The rfmux that wrote the file. Imported late to dodge the import cycle."""
+    """Return the installed rfmux version.
+
+    The import is deferred to avoid a circular import.
+    """
     import rfmux
 
     return getattr(rfmux, "__version__", "unknown")

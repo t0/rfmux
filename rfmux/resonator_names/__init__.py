@@ -80,7 +80,7 @@ _MISSES = 5000
 
 
 def _distinct(n: int, length: int, rng: random.Random, seen: set[str]) -> list[str]:
-    """Draw ``n`` strings none of which is in ``seen``, adding each as it lands."""
+    """Generate n unused strings and add them to ``seen``."""
     drawn: list[str] = []
     while len(drawn) < n:
         for _ in range(_MISSES):
@@ -136,15 +136,15 @@ def syllabic_names_from_frequency(
 ) -> list[str]:
     """Generate distinct names using rounded frequency buckets as random seeds.
 
-    For each frequency, seed a separate generator with
-    ``round(frequency / quantum_hz)``. The same bucket gives the same first
-    name. If that name is already used or in ``avoid``, draw again from that
-    generator until a distinct name is found.
+    A separate generator is seeded with ``round(frequency / quantum_hz)``
+    for each frequency. The first name is reproducible within that frequency
+    interval. If already used or listed in ``avoid``, another name is drawn
+    from the same generator until an unused name is found.
 
-    Names usually survive small frequency changes and additions to an array.
-    They can change when a frequency crosses a bucket boundary or when a
-    name collision changes which draw is available. Collisions can occur
-    within a bucket or between different buckets.
+    Names remain unchanged for small frequency changes within an interval,
+    unless a name collision changes the available choice. Names can change
+    across interval boundaries. Collisions are possible both within and
+    between intervals.
 
     :param frequencies_hz: frequencies in Hz, processed in the supplied order.
     :param length: characters per name.
@@ -183,8 +183,8 @@ def numbered_names(
     :param prefix: what to put in front of the number, verbatim. Must not
         contain whitespace or end in a digit, so a name reads back one way.
     :param start: the first index to use.
-    :param width: the minimum number of digits; a batch running past it widens
-        as a whole, so the names stay the same width as each other.
+    :param width: Minimum number of digits. If more are needed, every name
+        in the batch is padded to the same width.
     :param avoid: names already in use, skipped when matched exactly: ``R1``
         does not stand for ``R0001``.
     """

@@ -25,7 +25,7 @@ __all__ = ["tuning_rows", "catalog_from_tuning", "multisweep_from_tuning",
 
 
 class AppliedBias(NamedTuple):
-    """A bias as ``crs.apply_bias`` applied it, read back from its file."""
+    """A catalog of applied bias points and the metadata from its saved file."""
 
     catalog: ResonatorCatalog
     nco_frequency_hz: Optional[float]
@@ -50,10 +50,10 @@ def load_bias_catalog(path) -> AppliedBias:
 
 def save_catalog(catalog: ResonatorCatalog, *, label: Optional[str] = None
                  ) -> Optional[str]:
-    """Save *catalog* as a ``catalog`` file in its native format
-    (``ResonatorCatalog.to_dict``), and list it in the session folder.
+    """Save a catalog in its native format and list it in the session folder.
 
-    Return the path, or None if the save failed (``store`` warns).
+    The catalog is serialized with ``ResonatorCatalog.to_dict()``. The saved
+    path is returned. If saving fails, a warning is issued and None is returned.
     """
     path = store.maybe_save(
         {"measurement": "catalog", "module": catalog.module,
@@ -129,13 +129,15 @@ def tuning_rows(
 
 
 def _amplitude(row: Mapping):
-    """The tone's amplitude; a capture from before catalogs recorded it as
-    ``sweep_amplitude``."""
+    """Return the recorded tone amplitude.
+
+    The ``sweep_amplitude`` field is accepted for older capture records.
+    """
     return row.get("amplitude", row.get("sweep_amplitude"))
 
 
 def _bias_point(row: Mapping) -> BiasPoint:
-    """One row's tone and the calibration measured at it."""
+    """Return a bias point with calibration reconstructed from one tuning row."""
     cal = row.get("df_calibration")
     d = None if cal in (None, 0) else 1.0 / complex(cal)
     sweep = {k: row[k] for k in _SWEEP_FIELDS if row.get(k) is not None}
@@ -169,8 +171,9 @@ def catalog_from_tuning(rows: Mapping[int, dict], module: int,
                         **kwargs) -> ResonatorCatalog:
     """Build a catalog from a capture's tuning rows.
 
-    Skip rows without a bias frequency or amplitude. Use ``"channel <n>"``
-    when a row has no name. Pass remaining keywords to ResonatorCatalog.
+    Rows without a bias frequency or amplitude are skipped. If a name is
+    missing, ``"channel <n>"`` is used. Additional keyword arguments are
+    passed to ``ResonatorCatalog``.
     """
     resonators = []
     for channel, row in sorted(rows.items()):
@@ -190,8 +193,8 @@ def multisweep_from_tuning(rows: Mapping[int, dict], module: int, *,
                            module_id: str) -> dict:
     """Pack stored calibration sweeps as ``{module_id: block}`` for plotting.
 
-    The result has one amplitude step. Each resonator keeps its own amplitude
-    and recorded sweep direction; a missing direction defaults to upward.
+    The result has one amplitude step, with each resonator's recorded
+    amplitude and sweep direction. If the direction is missing, upward is used.
     ``nsamps`` and ``dac_scale_dbm`` are read from the rows when available,
     and otherwise remain None.
 

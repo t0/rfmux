@@ -15,11 +15,7 @@ from .field_memory import remember_fields
 
 
 def load_network_analysis_container(parent: QtWidgets.QWidget, file_path: str | None = None):
-    """Read a netanal file, or say why it is not one.
-
-    A netanal file holds one output block per module, keyed by module
-    identifier. Check the measurement type and trace before loading it.
-    """
+    """Load a network-analysis container and validate its type and measurement data."""
     if file_path is None:
         options = QtWidgets.QFileDialog.Options()
         options |= QtWidgets.QFileDialog.Option.DontUseNativeDialog
@@ -53,11 +49,9 @@ def load_network_analysis_container(parent: QtWidgets.QWidget, file_path: str | 
 
 
 class NetworkAnalysisDialog(QtWidgets.QDialog):
-    """Configure one ``crs.take_netanal`` call.
+    """Controls for one network-analysis measurement on the session module.
 
-    A netanal measures the band once, at one amplitude, in one direction, so
-    that is what the dialog asks for. The module is the session's and the
-    dialog says which rather than asking.
+    The band is measured once at one amplitude in one direction.
     """
 
     def __init__(self, parent: QtWidgets.QWidget = None, *, params: dict = None,
@@ -195,7 +189,7 @@ class NetworkAnalysisDialog(QtWidgets.QDialog):
         self.setMinimumWidth(420)
 
     def _number(self, key: str, default, scale: float = 1.0) -> QtWidgets.QLineEdit:
-        """A field seeded from *params*, in units *scale* of the argument's."""
+        """Create a numeric field from stored parameters, scaled to display units."""
         value = self.params.get(key)
         value = default if value is None else value
         return QtWidgets.QLineEdit(f"{float(value) / scale:g}")
@@ -207,8 +201,7 @@ class NetworkAnalysisDialog(QtWidgets.QDialog):
         self._show_drive()
 
     def _show_drive(self, *_args) -> None:
-        """Show the clipping and quantization warnings for one comb of
-        Max Channels tones at the amplitude."""
+        """Display drive warnings for the selected amplitude and simultaneous-tone count."""
         try:
             amplitude = self.amp_units.to_normalized(
                 float(eval(self.amp_edit.text(), {"__builtins__": {}})))
@@ -223,7 +216,7 @@ class NetworkAnalysisDialog(QtWidgets.QDialog):
     # ── importing a saved analysis ───────────────────────────────────────────
 
     def _load_data_avail(self):
-        """Use the loaded file rather than measuring, and accept."""
+        """Accept the dialog using the loaded measurement."""
         self.load_data_available = True
         self.accept()
 
@@ -304,10 +297,9 @@ class NetworkAnalysisDialog(QtWidgets.QDialog):
     # ── what the driver is called with ───────────────────────────────────────
 
     def get_parameters(self) -> dict | None:
-        """``take_netanal``'s arguments, or None with a message about the input.
+        """Return ``take_netanal`` arguments, or None if validation fails.
 
-        Fields are evaluated rather than merely parsed, so '1/1000' and '2.4e9'
-        both read as numbers.
+        Numeric expressions such as ``1/1000`` and ``2.4e9`` are accepted.
         """
         try:
             params_dict = dict(self.params)

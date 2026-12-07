@@ -840,15 +840,12 @@ class PulseCaptureSession(_EventHost):
         Flush histograms to HDF5 and fire ``on_histograms`` every N
         pulses (and once at stop).  Default 50.
     progress_interval_s : float
-        Floor on the wall time between noise-training progress
-        callbacks.  They fire per channel per block, so a wide capture
-        emits thousands a second without this.  Default 0.1.
+        Minimum wall-clock interval between noise-training progress
+        callbacks, in seconds. Default 0.1.
     histogram_flush_interval_s : float
-        Also flush when this long has passed since the last one, so the
-        live view keeps up at low count rates instead of waiting for
-        the 50th pulse.  The pulse count still bounds the work at high
-        rates; this only bounds the WAIT at low ones.  Default 0.5, so
-        a quiet capture costs at most two flushes a second.
+        Flush interval in seconds for low pulse rates. Histograms are
+        flushed when either this interval or the pulse-count threshold
+        is reached. Default 0.5.
 
     Callbacks (all optional; exceptions are caught and routed to
     ``on_error``):

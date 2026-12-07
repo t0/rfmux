@@ -1,8 +1,10 @@
-"""Detect resonance dips in dB magnitude arrays and store their statistics.
+"""Detect resonance dips and record their frequencies, depths, and widths.
 
-``find_resonances`` searches arrays. ``find_resonances_in_netanal`` searches
-one module's network-analysis output and stores the result in that output.
-``find_sweeps_with_nearby_resonances`` checks multisweeps for pairs of dips.
+Use ``find_resonances`` to search frequency and dB magnitude arrays, or
+``find_resonances_in_netanal`` to search the network-analysis output for one
+module and store the results in place. Use
+``find_sweeps_with_nearby_resonances`` to identify multisweep sections with
+pairs of nearby dips.
 """
 
 from __future__ import annotations
@@ -35,20 +37,26 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class ResonanceCandidate:
-    """Statistics for one detected dip or manually added frequency.
+    """Measured properties of one detected dip or a manually added frequency.
 
     Attributes:
-        frequency_hz: dip frequency in Hz, or the exact manually added value.
-        index: zero-based sample index in the input measurement arrays. For a
-            manually added frequency, this is the nearest sample.
-        depth_db: dip prominence in dB, measured by SciPy on the inverted trace.
-        width_hz: width at half prominence on the dB trace, converted from samples
-            using the mean frequency spacing. This is not a half-power width.
-        q_estimate: frequency_hz / width_hz; an estimate, not a fitted Q.
-        rejected_because: rejection reason, or None for an accepted candidate.
+        frequency_hz: Detected dip frequency in Hz, or the exact frequency
+            added manually.
+        index: Zero-based sample index in the input measurement arrays.
+            For a manually added frequency, the nearest sample is used.
+        depth_db: Dip prominence in dB, measured on the inverted magnitude
+            data using SciPy.
+        width_hz: Width at half prominence on the dB magnitude data,
+            converted from samples to Hz using the mean frequency spacing.
+            This is not a half-power width.
+        q_estimate: ``frequency_hz / width_hz``. This is an estimate for
+            filtering candidates, not a fitted quality factor.
+        rejected_because: Rejection reason, or None if the candidate is accepted.
 
-    Manual additions have NaN depth_db, width_hz, and q_estimate. Fields are
-    read-only; use the search's accept() and reject() methods to change selection.
+    Notes:
+        For manually added frequencies, ``depth_db``, ``width_hz``, and
+        ``q_estimate`` are NaN. Fields are read-only. Use ``search.accept()``
+        and ``search.reject()`` to change the selection.
     """
 
     frequency_hz: float
@@ -63,11 +71,11 @@ class ResonanceCandidate:
 
     @property
     def accepted(self) -> bool:
-        """Return True when rejected_because is None."""
+        """Return True if ``rejected_because`` is None."""
         return self.rejected_because is None
 
     def to_dict(self) -> dict:
-        """Return the six stored fields as Python scalars in a new dictionary."""
+        """Return a new dictionary of candidate fields as plain Python values."""
         return {
             "frequency_hz": float(self.frequency_hz),
             "index": int(self.index),
@@ -79,7 +87,10 @@ class ResonanceCandidate:
 
     @classmethod
     def from_dict(cls, d) -> ResonanceCandidate:
-        """Read a candidate dictionary; an omitted rejection reason means accepted."""
+        """Create a candidate from a dictionary.
+
+        If ``rejected_because`` is omitted, the candidate is accepted.
+        """
         return cls(
             frequency_hz=float(d["frequency_hz"]),
             index=int(d["index"]),
@@ -92,22 +103,25 @@ class ResonanceCandidate:
 
 @dataclass(slots=True)
 class ResonanceSearch:
-    """Accepted and rejected candidates from one resonance search.
+    """Accepted and rejected candidates from a resonance search.
 
     Attributes:
-        candidates: list of accepted ResonanceCandidate objects, ordered by
-            increasing frequency. ``accepted`` refers to this same list.
-        rejected: list of candidates removed by spacing/count filters or manual
-            edits. Dips excluded by prominence or width limits are not recorded.
-        settings: dictionary of the detection/filter parameters passed to
-            find_resonances(). Manual edits do not update these settings.
-        label: optional text used in messages and display output.
-        module: source module number, or None for a direct array search.
-        amplitude: source probe amplitude as a fraction of DAC full scale, or
-            None for a direct array search. Used as the to_catalog() default.
+        candidates: Accepted ``ResonanceCandidate`` objects in increasing
+            frequency order. ``accepted`` refers to the same list.
+        rejected: Candidates rejected by the spacing or count filters, or
+            removed manually. Dips excluded by the prominence, width, or
+            frequency bounds are not recorded.
+        settings: Detection and filter parameters passed to
+            ``find_resonances()``. These are not changed by manual edits.
+        label: Optional text for messages and displayed results.
+        module: Source module number, or None for a direct array search.
+        amplitude: Measured probe amplitude as a fraction of DAC full scale,
+            or None for a direct array search. This is the default amplitude
+            for ``to_catalog()``.
 
-    ``resonance_frequencies_hz`` returns accepted frequencies as a new list.
-    ``len(search)`` counts accepted candidates. Input trace arrays are not stored.
+    The accepted frequencies are available as a new list through
+    ``resonance_frequencies_hz``. ``len(search)`` is the number of accepted
+    candidates. Input measurement arrays are not stored.
     """
 
     # Saved search format. Bump when from_dict cannot read the changed shape.
@@ -127,7 +141,7 @@ class ResonanceSearch:
 
     @property
     def accepted(self) -> list[ResonanceCandidate]:
-        """Return the candidates list itself, not a copy."""
+        """Return the accepted candidate list, without copying it."""
         return self.candidates
 
     def _repr_html_(self) -> str:
@@ -150,22 +164,24 @@ class ResonanceSearch:
     def to_catalog(
         self, module: int | None = None, amplitude: float | None = None, **kwargs
     ) -> ResonatorCatalog:
-        """Create a ResonatorCatalog from the accepted frequencies.
+        """Create a resonator catalog from the accepted frequencies.
 
         Args:
-            module: module number assigned to the catalog. None uses self.module.
-            amplitude: initial bias amplitude for every resonator, as a fraction of
-                DAC full scale. None uses self.amplitude.
-            **kwargs: passed to ResonatorCatalog.from_frequencies(), including
-                names, name, and min_separation_hz.
+            module: Module number for the catalog. If None, ``self.module``
+                is used.
+            amplitude: Initial bias amplitude for every resonator, as a
+                fraction of DAC full scale. If None, ``self.amplitude`` is used.
+            **kwargs: Arguments passed to ``ResonatorCatalog.from_frequencies()``,
+                including ``names``, ``name``, and ``min_separation_hz``.
 
         Returns:
-            ResonatorCatalog: named resonators with channels 1..N in frequency order.
-            Bias frequencies are rounded to the hardware tone grid.
+            ResonatorCatalog: Named resonators with channels 1 through N
+            assigned in frequency order. Bias frequencies are rounded to the
+            hardware tone grid.
 
         Raises:
-            ValueError: module or amplitude is absent from both the arguments and
-                the search. Direct array searches require both arguments.
+            ValueError: Module or amplitude is missing from both the arguments
+                and the search. Supply both for a direct array search.
         """
         module = self.module if module is None else module
         amplitude = self.amplitude if amplitude is None else amplitude
@@ -193,21 +209,24 @@ class ResonanceSearch:
 
     def reject(self, frequency_hz: float, *,
                reason: str = BY_HAND) -> ResonanceCandidate:
-        """Move the nearest accepted candidate to the rejected list.
+        """Reject the accepted candidate nearest to a frequency.
+
+        The candidate is moved from the accepted list to the rejected list.
+        Only this search object is modified. Use ``attach_resonance_search()``
+        to update the measurement dictionary and optionally save it.
 
         Args:
-            frequency_hz: frequency in Hz used to select the nearest candidate.
+            frequency_hz: Frequency in Hz used to select the nearest candidate.
                 There is no maximum allowed distance.
-            reason: text stored in rejected_because; defaults to "removed by hand".
+            reason: Text stored in ``rejected_because``. Defaults to
+                "removed by hand".
 
         Returns:
-            ResonanceCandidate: the rejected record with unchanged measurements.
+            ResonanceCandidate: A replacement record with the rejection reason
+            set and the measured properties unchanged.
 
         Raises:
-            ValueError: the accepted list is empty.
-
-        Changes this object only. Use attach_resonance_search() to update the
-        measurement dictionary and optionally save it.
+            ValueError: The accepted list is empty.
         """
         if not self.candidates:
             raise ValueError(
@@ -221,26 +240,30 @@ class ResonanceSearch:
         return rejected
 
     def accept(self, frequency_hz: float, *, frequencies=None) -> ResonanceCandidate:
-        """Restore a rejected candidate or add a frequency to the accepted list.
+        """Restore a rejected candidate or add an accepted frequency manually.
+
+        Only this search object is modified. Search filters are not applied,
+        and existing accepted duplicates are not removed. Use
+        ``attach_resonance_search()`` to update the measurement dictionary
+        and optionally save it.
 
         Args:
-            frequency_hz: frequency in Hz to restore or add.
-            frequencies: original measurement frequency array, in Hz and measurement
-                order. Required to add a new candidate or match by nearest sample.
-                May be omitted when restoring an exact rejected frequency.
+            frequency_hz: Frequency in Hz to restore or add.
+            frequencies: Original measurement frequencies in Hz, in measurement
+                order. Required to add a new frequency or match a rejected
+                candidate by nearest sample. May be omitted when restoring an
+                exact rejected frequency.
 
         Returns:
-            ResonanceCandidate: the first rejected record matching frequency_hz or
-            its nearest sample index, with its reason cleared. If none matches,
-            returns a new record at frequency_hz with the nearest sample index and
-            NaN depth, width, and Q estimate. No dip is required at that frequency.
+            ResonanceCandidate: The first rejected candidate matching the
+            frequency or nearest sample index, with the rejection reason
+            cleared. If none matches, a new candidate is created at
+            ``frequency_hz`` with the nearest sample index and NaN depth,
+            width, and Q estimate. A detected dip is not required.
 
         Raises:
-            ValueError: no rejected frequency matches and frequencies was omitted,
-                or frequencies is empty.
-
-        Changes this object only; does not apply the search filters or remove
-        existing accepted duplicates. Use attach_resonance_search() to save edits.
+            ValueError: No rejected frequency matches and ``frequencies`` is
+                omitted, or the supplied frequency array is empty.
         """
         index = (None if frequencies is None else
                  int(np.argmin(np.abs(np.asarray(frequencies) - frequency_hz))))
@@ -257,7 +280,7 @@ class ResonanceSearch:
         ))
 
     def _insert(self, candidate: ResonanceCandidate) -> ResonanceCandidate:
-        """Append a candidate, sort accepted candidates by frequency, and return it."""
+        """Add an accepted candidate, sort the list by frequency, and return it."""
         self.candidates.append(candidate)
         self.candidates.sort(key=lambda c: c.frequency_hz)
         return candidate
@@ -265,13 +288,14 @@ class ResonanceSearch:
     # -- persistence ----------------------------------------------------------
 
     def to_dict(self) -> dict:
-        """Return search fields as a dictionary of Python values.
+        """Return the search results and metadata as a dictionary.
 
-        Keys are schema_version, resonance_frequencies_hz, candidates, rejected,
-        settings, label, module, and amplitude. The frequency list contains accepted
-        frequencies in Hz. candidates and rejected are lists of candidate dictionaries.
-        Editing those lists or candidate dictionaries does not change the search.
-        No input trace arrays are included. Use this format for inspection or saving.
+        The keys are ``schema_version``, ``resonance_frequencies_hz``,
+        ``candidates``, ``rejected``, ``settings``, ``label``, ``module``, and
+        ``amplitude``. The frequency list contains accepted frequencies in Hz.
+        Candidate records are converted to new dictionaries; editing them or
+        the returned lists does not change the search. Input measurement arrays
+        are not included.
         """
         return {
             "schema_version": self.SCHEMA_VERSION,
@@ -286,22 +310,22 @@ class ResonanceSearch:
 
     @classmethod
     def from_dict(cls, d, *, frequencies=None) -> ResonanceSearch:
-        """Reconstruct a search from a versioned dictionary.
+        """Reconstruct a search from a saved dictionary.
 
         Args:
-            d: dictionary returned by to_dict(), in format version 1 or 2.
-            frequencies: measurement frequencies in Hz and measurement order.
-                Required for version-1 candidate records to map their saved
-                sample indices to the measurement. Unused for version 2.
+            d: Dictionary returned by ``to_dict()``, in format version 1 or 2.
+            frequencies: Measurement frequencies in Hz, in measurement order.
+                Required to map version-1 candidate indices to the measurement
+                samples. Not used for version 2.
 
         Returns:
-            ResonanceSearch: candidate lists and metadata from d. The
-                frequency
-            list is derived from candidates, not the saved frequency-list key.
+            ResonanceSearch: Candidate lists and metadata from ``d``. The
+            accepted frequency list is derived from the candidate records;
+            the saved ``resonance_frequencies_hz`` list is not used.
 
         Raises:
-            ValueError: unsupported format version, or version-1 candidates
-                supplied without measurement frequencies.
+            ValueError: The format version is unsupported, or version-1
+                candidate records are supplied without measurement frequencies.
         """
         version = d.get("schema_version")
         if version not in (1, cls.SCHEMA_VERSION):
@@ -365,65 +389,77 @@ def find_resonances(
     expected_resonances: int | None = None,
     label: str | None = None,
 ) -> ResonanceSearch:
-    """Find dips in a dB magnitude trace and return their statistics.
+    """Detect dips in dB magnitude data and return their measured properties.
 
     Parameters
     ----------
     frequencies : array_like, shape (N,)
-        Sample frequencies in Hz, strictly increasing; at least three samples.
+        Sample frequencies in Hz, in strictly increasing order. At least
+        three samples are required.
     magnitude_db : array_like, shape (N,)
-        Finite real dB magnitude at each sample frequency. Use the netanal's
-        stored magnitude_db array. No unit conversion or normalization is applied.
+        Finite real dB magnitude at each frequency. For a network analysis,
+        use the stored ``magnitude_db`` array. No unit conversion or
+        normalization is applied.
     min_dip_depth_db : float, default 1.0
-        Minimum dip prominence in dB; must be positive. Prominence is measured
-        by scipy.signal.find_peaks on the negative magnitude trace.
+        Minimum dip prominence in dB. Must be positive. Prominence is
+        measured by ``scipy.signal.find_peaks`` on the inverted magnitude
+        data.
     min_Q : float or None, default 1e4
-        Controls the maximum accepted width: approximately frequency / min_Q
-        in Hz. Lower values allow wider dips. None disables this Q-based limit.
+        Lower Q limit, corresponding to a maximum dip width of approximately
+        ``frequency / min_Q`` Hz. Wider dips are allowed with lower values.
+        If None, this width limit is disabled.
     max_Q : float or None, default 1e7
-        Controls the minimum accepted width: approximately frequency / max_Q
-        in Hz. Lower values exclude more narrow dips. None disables this limit.
-        Q limits must be positive, with min_Q < max_Q when both are supplied.
+        Upper Q limit, corresponding to a minimum dip width of approximately
+        ``frequency / max_Q`` Hz. Narrower dips are allowed with higher
+        values. If None, this width limit is disabled. Both Q limits must
+        be positive, with ``min_Q < max_Q`` when both are supplied.
     fmin, fmax : float or None, default None
-        Inclusive frequency bounds in Hz for accepted dip centers. None leaves
-        that end unbounded. Dip prominence and width use the full trace.
+        Inclusive frequency bounds in Hz for dip centres. If either is
+        None, that bound is not applied. Prominence and width are measured
+        using the full input data.
     min_separation_hz : float or None, default 0.0
-        Frequency distance in Hz at or below which two candidates are treated
-        as neighbours. Must be nonnegative. None skips the spacing filter;
-        0.0 affects only candidates at identical frequencies.
+        Maximum frequency difference in Hz for two candidates to be
+        considered neighbours, including the limit itself. Must be
+        nonnegative. If None, spacing is not checked. If zero, only
+        candidates at identical frequencies are considered neighbours.
     require_isolation : bool, default True
-        Spacing-filter policy. True rejects every candidate with a neighbour.
-        False processes candidates by increasing trace magnitude at the dip,
-        retaining each unless it is a neighbour of an already retained candidate.
-        This ranking uses the dip minimum, not its prominence.
+        If True, every candidate with a neighbour is rejected. If False,
+        candidates are considered in order of increasing magnitude at the
+        dip minimum. A candidate is accepted unless it is a neighbour of
+        one already accepted. This order is based on the dip minimum,
+        not prominence.
     expected_resonances : int or None, default None
-        Maximum number retained after the spacing filter. If more survive,
-        retain this many candidates with the largest prominence and warn. If
-        fewer survive, keep all and warn. Must be at least 1, or None to skip.
+        Expected number of candidates after checking spacing. If more are
+        found, only this many with the largest prominence are retained.
+        If fewer are found, all are retained. A warning is issued in either
+        case. Must be at least 1. If None, the count is not checked or limited.
     label : str or None, default None
-        Text identifying this trace in warnings and result display output.
+        Text identifying the measurement in warnings and displayed results.
 
     Returns
     -------
     ResonanceSearch
-        candidates contains accepted records in increasing frequency order.
-        resonance_frequencies_hz is their frequency list in Hz. rejected contains
-        spacing/count rejections and their reasons; prominence/width exclusions
-        are not recorded. Candidate indices refer to the supplied arrays.
-        The input arrays are not modified, retained, or saved.
+        Accepted candidates in increasing frequency order, available through
+        ``candidates``, with their frequencies in ``resonance_frequencies_hz``.
+        Candidates rejected by the spacing or count filters are listed in
+        ``rejected`` with their reasons. Candidate indices refer to the
+        supplied arrays, which are not modified, stored, or saved.
 
     Notes
     -----
-    Widths are measured at half prominence on the dB trace. Q-based width
-    limits are converted to samples using the mean frequency spacing and
-    rounded up to whole samples. q_estimate is frequency / measured width;
-    it is not a fitted resonator Q.
+        Widths are measured at half prominence on the dB magnitude data.
+        Q-based width limits are converted to samples using the mean
+        frequency spacing, then rounded up to whole samples. The
+        ``q_estimate`` is frequency divided by measured width, not a fitted
+        resonator quality factor. Dips excluded by prominence, width, or
+        frequency bounds are not recorded in ``rejected``.
 
     Raises
     ------
     ValueError
-        Arrays have invalid shape, fewer than three samples, non-increasing
-        frequencies, nonfinite or complex dB values, or invalid filter limits.
+        The input arrays have invalid shapes, fewer than three samples,
+        non-increasing frequencies, or non-finite or complex dB values,
+        or the filter limits are invalid.
     """
     frequencies = np.asarray(frequencies, dtype=float)
     trace_db = np.asarray(magnitude_db)
@@ -547,7 +583,10 @@ def find_resonances(
 
 
 def _width_in_points(frequencies, q, point_spacing_hz: float, floor: float):
-    """Return ceil(frequency / q / spacing), or a constant array if q is None."""
+    """Convert a Q limit to a dip width in samples, rounded up.
+
+    If ``q`` is None, an array filled with ``floor`` is returned.
+    """
     if q is None:
         return np.full(len(frequencies), floor)
     return np.ceil(frequencies / q / point_spacing_hz)
@@ -559,11 +598,12 @@ def _width_in_points(frequencies, q, point_spacing_hz: float, floor: float):
 
 
 def _separation_pass(candidates, min_separation_hz: float):
-    """Return (accepted, rejected), rejecting pairs separated by <= the limit.
+    """Reject every candidate with a neighbour within the separation limit.
 
-    Candidates are compared in frequency order. Every member of a close pair
-    is rejected, including all three candidates when both A-B and B-C are close.
-    Each rejected record identifies its nearest neighbour in rejected_because.
+    The limit is inclusive. If A and B are too close, and B and C are too
+    close, all three are rejected. The nearest neighbour is identified in
+    each rejection reason. Returns ``(accepted, rejected)`` in frequency
+    order.
     """
     ordered = sorted(candidates, key=lambda c: c.frequency_hz)
     kept: list[ResonanceCandidate] = []
@@ -594,11 +634,13 @@ def _separation_pass(candidates, min_separation_hz: float):
 
 
 def _thinning_pass(candidates, min_separation_hz: float, trace_db):
-    """Return (accepted, rejected) after selecting separated dip minima.
+    """Select separated candidates, starting with the lowest dip magnitude.
 
-    Process candidates by increasing trace_db[candidate.index]. Reject each
-    candidate within min_separation_hz of an already accepted candidate; retain
-    it otherwise. Return accepted candidates in increasing frequency order.
+    Candidates are considered in order of increasing
+    ``trace_db[candidate.index]``. A candidate is rejected if its distance
+    from an accepted candidate is at most ``min_separation_hz``; otherwise,
+    it is accepted. Returns ``(accepted, rejected)``, with accepted
+    candidates in increasing frequency order.
     """
     by_depth = sorted(candidates, key=lambda c: float(trace_db[c.index]))  # deepest first
     kept: list[ResonanceCandidate] = []
@@ -633,9 +675,12 @@ def _gap_text(gap_hz: float) -> str:
 
 
 def _count_pass(candidates, expected: int, who: str):
-    """Retain at most expected candidates ranked by decreasing prominence.
+    """Limit the candidate count, retaining the most prominent dips.
 
-    Return (accepted, rejected). Warn if the input count differs from expected.
+    Returns ``(accepted, rejected)``. If the count exceeds ``expected``,
+    only the ``expected`` most prominent candidates are retained. Otherwise,
+    all candidates are retained. A warning is issued if the input count
+    differs from ``expected``.
     """
     if len(candidates) <= expected:
         if len(candidates) < expected:
@@ -668,30 +713,33 @@ def _count_pass(candidates, expected: int, who: str):
 def find_resonances_in_netanal(
     na_module_output, *, label: str | None = None, save=None, **kwargs
 ) -> ResonanceSearch:
-    """Search one module's netanal and store the result in that module output.
+    """Detect resonances in the network-analysis output for one module.
+
+    The module output is modified in place: ``results["resonance_search"]``
+    is replaced with ``search.to_dict()``, even if saving is disabled.
+    The measurement arrays are not modified. To store later edits to the
+    returned search object, use ``attach_resonance_search()``.
 
     Args:
-        na_module_output: one module's dictionary from take_netanal(), selected
-            as netanal[module_id]. Requires measurement="netanal" and results
-            containing frequencies (Hz) and magnitude_db (dB). Frequency order
-            may be increasing or decreasing.
-        label: text for search messages and the filename on a first save.
-            None uses "module N" for search messages when module is recorded;
-            the generated module label is not used in the filename.
-        save: True saves the updated measurement, False skips writing, and None
-            uses store.autosave_enabled(). An existing file is updated; otherwise
-            a new file is created. Save errors emit a warning.
-        **kwargs: detection/filter arguments passed to find_resonances().
+        na_module_output: Output of a network-analysis measurement for one
+            module, selected as ``netanal[module_id]``. Requires
+            ``measurement="netanal"`` and ``results`` containing
+            ``frequencies`` (Hz) and ``magnitude_db`` (dB). Frequencies may
+            be in increasing or decreasing order.
+        label: Text for search messages and the filename on a first save.
+            If None and the module number is recorded, "module N" is used
+            for messages. This generated label is not used in the filename.
+        save: If True, the measurement is saved. If False, it is not saved.
+            If None, saving is controlled by ``store.autosave_enabled()``.
+            An existing file is updated; otherwise, a new file is created.
+            A warning is issued if saving fails.
+        **kwargs: Detection and filter arguments passed to ``find_resonances()``.
 
     Returns:
-        ResonanceSearch: candidate statistics and filter settings. Candidate
-        indices refer to the original measurement arrays in measurement order.
-        module and amplitude are read from the module output and its
-        results["sweep_amplitude"], respectively, for use by to_catalog().
-
-    Replaces results["resonance_search"] with search.to_dict(), even when
-    save=False. Does not modify the input trace arrays. Later edits to the
-    returned object require attach_resonance_search() to update the stored copy.
+        ResonanceSearch: Candidate properties and filter settings. Indices
+        refer to the original measurement arrays in measurement order.
+        The module number and ``results["sweep_amplitude"]`` are recorded
+        as defaults for ``to_catalog()``.
     """
     _refuse_container(na_module_output, what="netanal", variable="netanal")
     if not isinstance(na_module_output, dict) or "results" not in na_module_output:
@@ -730,11 +778,12 @@ def find_resonances_in_netanal(
 
 
 def load_resonance_search(na_module_output: dict) -> ResonanceSearch:
-    """Read a ResonanceSearch from one module's netanal dictionary.
+    """Load a resonance search from a module's network-analysis output.
 
-    Reads na_module_output["results"]["resonance_search"]. Version-1 sample
-    indices are mapped to results["frequencies"] in measurement order.
-    Does not read a file, rerun detection, or modify the measurement dictionary.
+    The search is reconstructed from ``results["resonance_search"]``.
+    Version-1 sample indices are mapped to ``results["frequencies"]`` in
+    measurement order. No file is read, detection is not repeated, and the
+    measurement dictionary is not modified.
     """
     trace = na_module_output["results"]
     return ResonanceSearch.from_dict(
@@ -745,20 +794,22 @@ def attach_resonance_search(
     na_module_output: dict, search: ResonanceSearch, *,
     save: bool | None = None, label: str | None = None,
 ) -> None:
-    """Replace one netanal module's stored search and optionally save it.
+    """Store a resonance search in the network-analysis output for one module.
+
+    The output is modified in place: ``results["resonance_search"]`` is
+    replaced with ``search.to_dict()``. This happens even if saving is
+    disabled or fails. To store later edits to the search object, call
+    this function again.
 
     Args:
-        na_module_output: module dictionary whose results["resonance_search"]
-            will be replaced. Its trace must correspond to search's indices.
-        search: ResonanceSearch to serialize with to_dict().
-        save: True writes the measurement, False skips writing, and None uses
-            store.autosave_enabled(). Existing saved files are updated.
-        label: filename label on a first save; existing filenames are retained.
-            Does not change search.label.
-
-    Returns None. Replaces the stored dictionary even if saving is disabled
-    or fails. Save errors emit a warning. Later edits to search do not update
-    the stored dictionary until this function is called again.
+        na_module_output: Output of a network-analysis measurement for one
+            module. The search indices must refer to its measurement arrays.
+        search: Resonance search to store.
+        save: If True, the measurement is saved. If False, it is not saved.
+            If None, saving is controlled by ``store.autosave_enabled()``.
+            Existing files are updated. A warning is issued if saving fails.
+        label: Filename label when creating a file. Existing filenames are
+            kept. ``search.label`` is not changed.
     """
     na_module_output["results"]["resonance_search"] = search.to_dict()
     store.maybe_save(na_module_output, "netanal", save=save, label=label)
@@ -777,33 +828,39 @@ def find_sweeps_with_nearby_resonances(
     iteration: int | None = None,
     direction: str | None = None,
 ) -> list[str]:
-    """Return resonator names whose multisweeps contain two nearby dips.
+    """Identify resonators with two nearby dips in a sweep section.
+
+    The multisweep output is not modified, and no resonators are removed.
 
     Args:
-        ms_module_output: one module's multisweep dictionary, with sweeps at
-            results[amplitude_step][direction][resonator_name].
-        min_separation_hz: maximum frequency difference in Hz for a pair to
-            qualify, inclusive. Must be nonnegative. float("inf") selects any
-            sweep with at least two detected dips.
-        min_prominence_db: positive minimum dip prominence in dB; default 1.0.
-        min_dip_spacing_hz: minimum spacing used to distinguish detected minima,
-            in Hz; default 10.0. Converted to a sample distance using the median
-            absolute frequency step and rounded to at least one sample. Must be
-            positive; pairs removed by this detection limit cannot be reported.
-        iq_key: sweep dictionary key for complex IQ or linear magnitude data;
-            default "iq_counts". "iq_volts" is also supported. Converted to dB
-            before detection; do not select an array already expressed in dB.
-        iteration: amplitude-step key to inspect, or None for all steps.
-        direction: "upward" or "downward" to inspect, or None for all directions.
+        ms_module_output: Output of a multisweep measurement for one module,
+            with sweep sections at
+            ``results[amplitude_step][direction][resonator_name]``.
+        min_separation_hz: Maximum frequency difference in Hz for a pair of
+            dips to be reported, including the limit itself. Must be
+            nonnegative. Use ``float("inf")`` to include any section with
+            at least two detected dips.
+        min_prominence_db: Minimum dip prominence in dB. Must be positive.
+        min_dip_spacing_hz: Minimum spacing in Hz for detecting separate
+            dips. Must be positive. This is converted to a sample distance
+            using the median absolute frequency step, rounded to the nearest
+            integer, with a minimum of one sample. Dips excluded by this
+            detection limit are not considered when checking for nearby pairs.
+        iq_key: Sweep section dictionary key for complex IQ or linear
+            magnitude data, such as "iq_counts" or "iq_volts". The data are
+            converted to dB before detection. Do not select data already in dB.
+        iteration: Amplitude-step key to inspect. If None, all steps are used.
+        direction: "upward" or "downward". If None, both directions are used.
 
     Returns:
-        list[str]: resonator names, each included once if any selected sweep
-        contains a qualifying pair. Order follows traversal of the input
-        dictionaries. Does not modify the multisweep or remove resonators.
+        list[str]: Resonator names, each included once if a pair is found in
+        any selected sweep section. Names are in the order of the first
+        matching section in the input dictionaries.
 
     Raises:
-        ValueError: invalid thresholds or no sweeps match iteration/direction.
-        KeyError: a selected sweep lacks iq_key.
+        ValueError: Thresholds are invalid or no sections match the requested
+            iteration and direction.
+        KeyError: An inspected section is missing ``iq_key``.
     """
     # -- validate ------------------------------------------------------------
     if min_separation_hz < 0:
@@ -866,10 +923,10 @@ def find_sweeps_with_nearby_resonances(
 
 
 def _multisweep_magnitude_db(iq: np.ndarray) -> np.ndarray:
-    """Return median-referenced dB magnitude for multisweep dip detection.
+    """Convert IQ data to dB magnitude relative to the median magnitude.
 
-    Replace zeros with the smallest positive magnitude before taking logs.
-    Raise ValueError if no magnitude is positive.
+    Zeros are replaced with the smallest positive magnitude before
+    conversion. If no magnitude is positive, ValueError is raised.
     """
     magnitude = np.abs(np.asarray(iq))
     positive = magnitude[magnitude > 0]
@@ -882,10 +939,12 @@ def _multisweep_magnitude_db(iq: np.ndarray) -> np.ndarray:
 def _has_collided_pair(
     sweep, *, min_separation_hz, min_prominence_db, min_dip_spacing_hz, iq_key
 ) -> bool:
-    """Return True if two detected dip frequencies differ by <= min_separation_hz.
+    """Check whether a sweep section contains a pair of nearby dips.
 
-    Apply prominence and sample-distance limits before comparing frequencies.
-    Return False for fewer than three samples or an all-zero IQ array.
+    Prominence and sample-spacing limits are applied before comparing dip
+    frequencies. Returns True if their separation is at most
+    ``min_separation_hz``, or False if no pair is found. Fewer than three
+    samples or an all-zero IQ array also give False.
     """
     frequencies = np.asarray(sweep["frequencies"], dtype=float)
     iq = np.asarray(sweep[iq_key])

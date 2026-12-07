@@ -208,7 +208,7 @@ def plot_candidate_details(
     panel_size: tuple = (6.0, 5.0), title: str | None = None,
     batchlen: int | None = BATCH_SIZE,
 ) -> None:
-    """Plot sampled dips with measured depth and half-depth width markers.
+    """Plot sampled dips with prominence and half-prominence width markers.
 
     span_widths sets the window on each side, with at least eight samples per
     side where available. batchlen=None puts all candidates in one figure.

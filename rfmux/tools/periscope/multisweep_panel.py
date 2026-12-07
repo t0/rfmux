@@ -322,12 +322,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         layout.addWidget(toolbar)
 
     def _setup_unit_controls(self, toolbar_layout):
-        """The units the magnitudes are drawn in, and what they are drawn against.
-
-        One group, because the checkbox is about the radio buttons: it says
-        what each unit is stated relative to, and which of them it can do at
-        all depends on which one is selected.
-        """
+        """Create magnitude-unit controls and the drive-normalization checkbox."""
         unit_group = QtWidgets.QWidget() # Group for unit radio buttons
         unit_layout = QtWidgets.QHBoxLayout(unit_group)
         unit_layout.setContentsMargins(0, 0, 0, 0) # Compact layout
@@ -489,7 +484,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         layout.addWidget(self.plot_tabs)
         
     def _tab_tooltip(self, tab, text: str) -> None:
-        """Say what a tab shows, found by the tab rather than by its number."""
+        """Set the tooltip for the supplied tab widget."""
         self.plot_tabs.setTabToolTip(self.plot_tabs.indexOf(tab), text)
 
     def _create_sweep_tab(self, toolbar=None):
@@ -576,13 +571,10 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             self._redraw_plots()
 
     def _dac_scale(self):
-        """What DAC full scale was worth for the sweeps on screen, in dBm.
+        """Return the measurement's DAC full-scale output power in dBm.
 
-        The measurement's own number first: a loaded file may have been taken
-        on another board, and the scale that labels its amplitudes is the one
-        it was measured at rather than whatever this session is connected to.
-        The live board's is the fallback, which is what a sweep still arriving
-        has.
+        The live board value is used only if the measurement value is unavailable,
+        as during acquisition.
         """
         recorded = (self.module_sweeps or {}).get('dac_scale_dbm')
         if recorded is not None:
@@ -666,13 +658,10 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         signals.error.connect(self.handle_error, queued)
 
     def add_partial_sweep(self, module: int, partial: dict, step: int, direction: str):
-        """The points measured so far, for the region being swept.
+        """Update partial sections for the NCO region being measured.
 
-        The driver resends each sweep whole, from its first point, so this
-        replaces per resonator rather than appending; resonators in regions it
-        has already finished keep the last it sent. Redraws are coalesced,
-        because a callback arrives per point and a grid takes longer to draw
-        than a point takes to measure.
+        Each update replaces the section from its first point. Sections from
+        completed regions are retained. Redraws are combined to limit GUI work.
         """
         if module != self.target_module:
             return
@@ -682,7 +671,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             self._live_redraw_timer.start(LIVE_REDRAW_INTERVAL_MS)
 
     def handle_sweep_completed(self, record: dict):
-        """One sweep of the call is finished: say which, and how far in."""
+        """Update progress after one amplitude-step direction completes."""
         self.current_amp_label.setText(
             f"Sweep {record['completed']}/{record['total']}: "
             f"step {record['step']}, {record['direction']}")
@@ -720,10 +709,9 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         self._redraw_plots()
 
     def _stored_bias_report(self) -> Optional[BiasReport]:
-        """The report ``find_bias_points`` left in this block, if any.
+        """Read the stored bias report, or return None if unavailable or incompatible.
 
-        A report written by an older schema is not readable and is not worth
-        failing a load over: the sweeps still draw, and Find Bias runs again.
+        Sweep sections can still be displayed and reanalysed without the report.
         """
         stored = (self.module_sweeps or {}).get('bias_report')
         if not stored:
@@ -735,8 +723,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             return None
 
     def complete_multisweep(self, module: int, container: dict):
-        """The call has returned: hold it, put the progress report away, and
-        say it is ready to be saved."""
+        """Store the completed measurement, hide progress, and signal it can be saved."""
         self.show_measurement(module, container)
         self.progress_bar.setValue(100)
         self.current_amp_label.setText(
@@ -745,11 +732,9 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         self.sweep_finished.emit()
 
     def save_multisweep(self) -> Optional[Path]:
-        """Write the measurement through ``store``, and return where it went.
+        """Save the measurement container through ``store`` and return its path.
 
-        The container as the driver returned it, so it opens in a notebook with
-        ``store.load``. Saving the same panel twice overwrites the same file:
-        the container carries the path it was written to.
+        Subsequent saves update the same file using the recorded path.
         """
         if not self.multisweep_container:
             return None
@@ -759,7 +744,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         return path
 
     def _save_multisweep_action(self):
-        """The Save button: write the file, say where, and dialog only on failure."""
+        """Save the measurement and show its path, or a dialog if saving fails."""
         try:
             path = self.save_multisweep()
         except Exception as e:
@@ -785,11 +770,9 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
                 self.progress_group.setVisible(True)
         
     def _set_amplitude_scale(self, amp):
-        """Resolve the schedule's amplitudes for the catalog being swept.
+        """Resolve scheduled amplitudes for the display colour scale.
 
-        ``resolve_steps`` answers without a board, so every amplitude the call
-        will produce is known before its first point and the colour scale is
-        settled from the start.
+        The schedule can be resolved before acquisition without querying the board.
         """
         if self.catalog is None:
             self._step_amplitudes = {}
@@ -801,18 +784,17 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         }
 
     def _amplitude_of(self, step: int, name: str, sweep: dict) -> float:
-        """What one sweep is driven at, in normalized DAC units.
+        """Return a section's normalized drive amplitude.
 
-        A finished sweep records it. One still being measured does not, so the
-        answer is what the schedule resolved for that step and resonator, which
-        is the number the driver will write into it.
+        During acquisition, the resolved schedule value is used if the section
+        has no recorded amplitude yet.
         """
         if 'sweep_amplitude' in sweep:
             return float(sweep['sweep_amplitude'])
         return self._step_amplitudes[step][name]
 
     def _selected_names(self) -> list[str]:
-        """The resonators the grids draw, in the order they are drawn."""
+        """Return displayed resonator names in display order."""
         return list(self.catalog.names()) if self.catalog is not None else []
 
     def _grid_names(self) -> list[str]:
@@ -822,12 +804,10 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         return self._selected_names()
 
     def _collect_traces(self, names) -> dict:
-        """``{name: [(step, direction, amplitude, sweep), ...]}`` to draw.
+        """Group displayed sections as ``{name: [(step, direction, amplitude, section)]}``.
 
-        One walk, over the live buffer while a call is running and over the
-        block once it has returned -- the live buffer is only ever non-empty in
-        between, and completion clears it. Nothing is copied: a sweep here is
-        the entry the driver wrote, read at draw time and thrown away after.
+        Sections are read from the live buffer during acquisition and the module
+        output afterward. The original section dictionaries are used without copying.
         """
         collected = {}
         for name in names:
@@ -847,12 +827,12 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         return collected
 
     def _amplitudes_drawn(self) -> list[float]:
-        """Every drive amplitude the call produces, for the colour scale."""
+        """Return all scheduled drive amplitudes for the colour scale."""
         return sorted({a for step in self._step_amplitudes.values()
                        for a in step.values()})
 
     def _redraw_plots(self):
-        """Redraw whatever the active tab draws."""
+        """Redraw the active tab."""
         if self.module_sweeps is None and not self._live:
             return
         tab = self.plot_tabs.currentWidget()
@@ -864,11 +844,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             self._redraw_sweep_grid(tab)
 
     def _redraw_fit_histograms(self):
-        """Hand the histogram tab the block and the grids' colour scale.
-
-        It reads the fits itself, through the library, so nothing about what it
-        bins is decided here.
-        """
+        """Update the histogram tab with the measurement and amplitude colours."""
         self.fit_histograms_tab.show_sweeps(
             self.module_sweeps,
             create_amplitude_color_map(self._amplitudes_drawn(), self.dark_mode),
@@ -876,10 +852,10 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             self._bias_by_name())
 
     def _redraw_detector_digest(self):
-        """Hand the digest one resonator's traces, and the block behind them.
+        """Update the detailed view with the selected resonator's sections.
 
-        Use the same trace iterator as the grids to include incoming sweeps.
-        Read fits from the measurement block.
+        The shared section iterator includes incoming data during acquisition.
+        Fits are read from the completed measurement.
         """
         self.detector_digest_tab.set_resonators(self._selected_names())
         name = self.detector_digest_tab.resonator()
@@ -895,11 +871,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             dac_scale=self._dac_scale())
 
     def _show_in_digest(self, name: str) -> None:
-        """Open the digest on *name*, which is what a double-click on a grid means.
-
-        The tab is raised first, so that choosing the resonator redraws the
-        digest rather than the grid that was double-clicked.
-        """
+        """Open the detailed view and select the named resonator."""
         self.plot_tabs.setCurrentWidget(self.detector_digest_tab)
         self.detector_digest_tab.select(name)
 
@@ -980,13 +952,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         )
 
     def _fit_traces(self, name: str, traces: list) -> list:
-        """One resonator's traces for the Fit Results tab.
-
-        Those that were fitted, at the amplitude the tab's toolbar is showing.
-        A step is a step of this measurement's schedule; "at bias" is the step
-        this resonator was biased at, which is a different step for different
-        resonators, and nothing at all until a bias has been found.
-        """
+        """Return fitted sections at the amplitude selected in the Fit Results tab."""
         fitted = [trace for trace in traces if trace[3].get('fits')]
         choice = self.fit_display.get_amplitude()
         if choice is ALL_AMPLITUDES:
@@ -999,19 +965,14 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         return [trace for trace in fitted if trace[0] == choice]
 
     def _bias_step_traces(self, name: str, traces: list) -> list:
-        """One resonator's traces at the step it is biased at, and no others.
-
-        Empty until a bias has been found: the other steps chose nothing, so a
-        grid of them would bury the one that did.
-        """
+        """Return sections at the bias step, or an empty list if no bias is available."""
         bias = self._bias_by_name().get(name)
         if bias is None:
             return []
         return [trace for trace in traces if trace[0] == bias.iteration]
 
     def _bias_by_name(self) -> dict:
-        """``{name: BiasFinding}`` for the grids to mark, empty until a
-        report exists."""
+        """Return ``{name: BiasFinding}``, or an empty dictionary without a report."""
         if self.bias_report is None:
             return {}
         return {f.name: f for f in self.bias_report.findings}
@@ -1019,29 +980,22 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
     # ── fitting ──────────────────────────────────────────────────────────────
 
     def _show_fit_settings(self):
-        """Raise the fitters' settings window; it outlives any one fit."""
+        """Show the persistent fit-settings window."""
         self.fit_settings.show()
         self.fit_settings.raise_()
         self.fit_settings.activateWindow()
 
     def _populate_fit_amplitudes(self):
-        """The amplitude choices, from the steps this measurement actually has.
-
-        Rebuilt whenever a measurement arrives, because a schedule's steps are
-        the choice: "step 3" means nothing until something has been swept.
-        """
+        """Populate fit amplitude choices from measured steps."""
         self.fit_settings.set_amplitude_choices(
             [("All amplitudes", ALL_AMPLITUDES),
              ("At bias amplitude", BIAS_AMPLITUDE)] + self._step_choices())
 
     def _populate_fit_display(self):
-        """Offer both fit tabs what this measurement has to draw.
+        """Populate the fit tabs with available models and amplitude steps.
 
-        The models it carries fits for -- what was fitted, not what the
-        settings ask for: a block loaded from a file was fitted by whatever
-        fitted it, and one whose fits are still being run has none of them yet
-        -- and the steps it measured, with the bias step among them once
-        something has chosen one. Each tab chooses from them independently.
+        The bias-step option is included when available. Each tab retains its
+        own model and amplitude selection.
         """
         models = self._models_fitted()
         choices = ([("All amplitudes", ALL_AMPLITUDES)]
@@ -1053,13 +1007,13 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             toolbar.set_amplitude_choices(choices)
 
     def _step_choices(self) -> list:
-        """``[(label, step), ...]`` for the steps in this measurement."""
+        """Return ``(label, step)`` pairs for the measured amplitude steps."""
         dac_scale = self._dac_scale()
         return [(f"Step {step}: {self._step_label(step, dac_scale)}", step)
                 for step in sorted(self._step_amplitudes)]
 
     def _models_fitted(self) -> list:
-        """The models the sweeps carry fits for, in the order the tab lists them."""
+        """Return models with stored fits, in display order."""
         if self.module_sweeps is None:
             return []
         present = {model
@@ -1071,12 +1025,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         return [model for model in FIT_MODELS if model in present]
 
     def _step_label(self, step: int, dac_scale) -> str:
-        """One step's drive, as a range when the resonators differ.
-
-        A relative schedule drives every resonator at its own amplitude, so a
-        step is a set of numbers rather than one; saying so is the difference
-        between choosing a step and guessing at it.
-        """
+        """Format a step's amplitude as a value or a range across resonators."""
         amplitudes = sorted(self._step_amplitudes[step].values())
         low = UnitConverter.format_probe_label(amplitudes[0], self.unit_mode, dac_scale)
         if amplitudes[0] == amplitudes[-1]:
@@ -1110,11 +1059,9 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
 
     def _show_fit_status(self, message: str, *, ok: bool = True,
                          transient: bool = True) -> None:
-        """Say what the fits are doing, and stop saying it after a while.
+        """Show fitting progress or a temporary completion or failure message.
 
-        Green for done, red for a failure, as the netanal panel's status line
-        reads. Progress is not transient: a timer that cleared it mid-fit would
-        leave a dead button with nothing next to it.
+        Progress remains visible until fitting finishes.
         """
         self.fit_status_label.setText(message)
         colour = TABLEAU10_COLORS[2] if ok else TABLEAU10_COLORS[3]
@@ -1128,11 +1075,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             f"Fitting... {100 * completed // max(1, total)}%", transient=False)
 
     def _fits_completed(self):
-        """The fits are in the sweeps the panel holds: draw them, and re-save.
-
-        The status line says only that the run finished: what the fits found,
-        and which of them did not converge, is on the tabs that draw them.
-        """
+        """Display and save fitted sections, then report completion in the status line."""
         self._adopt_sweeps(self._run_fits_task.ms_module_output)
         self._fits_done()
         # The fits went into the block, so a file that exists is now out of
@@ -1150,7 +1093,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         self._redraw_plots()
 
     def _adopt_sweeps(self, block: dict) -> None:
-        """Take over the sweeps a worker fitted on its own copy."""
+        """Replace the displayed measurement with the worker's fitted copy."""
         for key, held in self.multisweep_container.items():
             if held is self.module_sweeps:
                 self.multisweep_container[key] = block
@@ -1167,7 +1110,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
     # ── bias finding ─────────────────────────────────────────────────────────
 
     def _show_bias_settings(self):
-        """Raise bias finding's settings window; it outlives any one run."""
+        """Show the persistent bias-settings window."""
         self.bias_settings.show()
         self.bias_settings.raise_()
         self.bias_settings.activateWindow()
@@ -1193,10 +1136,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
 
     def _show_bias_status(self, message: str, *, level: str = "ok",
                           transient: bool = True) -> None:
-        """Say what bias finding is doing, and stop saying it after a while.
-
-        Green for done, orange for an outcome worth a look, red for a failure.
-        """
+        """Show bias-finding status, using colour to distinguish concerns and failures."""
         self.bias_status_label.setText(message)
         colour = BIAS_STATUS_COLOURS[level]
         self.bias_status_label.setStyleSheet(f"color: {colour};")
@@ -1205,7 +1145,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             self._bias_status_timer.start(STATUS_MESSAGE_MS)
 
     def _bias_found(self):
-        """The report's catalog is the array now: hold it, draw it, re-save."""
+        """Adopt the bias report's catalog, update the plots, and save the measurement."""
         self._set_analysis_enabled(True)
         self._adopt_sweeps(self._find_bias_task.ms_module_output)
         report = BiasReport.from_dict(self.module_sweeps["bias_report"])
@@ -1244,11 +1184,9 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
     # ── applying it ──────────────────────────────────────────────────────────
 
     def _apply_bias(self):
-        """Bias every resonator, off the GUI thread.
+        """Apply the catalog's bias points in a worker thread.
 
-        The catalog is the whole of the instruction. Which NCO carries it, and
-        putting the frequencies on the tone grid, are ``apply_bias``'s -- this
-        panel does neither.
+        NCO selection and tone-grid validation are handled by ``crs.apply_bias``.
         """
         if self.catalog is None or len(self.catalog) == 0:
             self._show_bias_status("Nothing to bias", level="error")
@@ -1270,12 +1208,10 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         self._apply_bias_task.start()
 
     def _bias_applied(self, nco_frequency_hz=None, bias_path=None):
-        """Publish the tuning record after applying the tones.
+        """Publish applied bias points and calibration data for subsequent captures.
 
-        The rows carry the bias point of every resonator as applied, from the
-        bias_catalog file when one was saved, and the one sweep it was read
-        off, plus the NCO the tones went out against, the DAC scale, and the
-        sweep's ``nsamps``. A capture started after this records them.
+        The saved applied catalog is used when available. Tuning rows also
+        include the NCO, DAC scale, and sweep sample count.
         """
         self.apply_bias_btn.setEnabled(True)
         applied = load_bias_catalog(bias_path) if bias_path else None
@@ -1295,8 +1231,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         self._show_bias_status("Bias applied")
 
     def _say_recomputed(self, applied) -> None:
-        """A dismissable warning when apply_bias changed amplitudes to keep the
-        powers the bias points were measured at."""
+        """Show a dismissible warning for amplitudes adjusted to preserve output power."""
         moved = [r.name for r in applied.catalog
                  if r.name in self.catalog
                  and r.bias.amplitude != self.catalog[r.name].bias.amplitude]
@@ -1317,7 +1252,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         self._show_bias_status(message, level="error")
 
     def _set_analysis_enabled(self, enabled: bool) -> None:
-        """Run one analysis at a time over the measurement the panel holds."""
+        """Enable or disable analysis controls to prevent simultaneous analyses."""
         self.edit_catalog_btn.setEnabled(enabled)
         self.catalog_editor.run_button.setEnabled(enabled)
         self.catalog_editor.remove_button.setEnabled(
@@ -1326,11 +1261,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         self.find_bias_btn.setEnabled(enabled)
 
     def handle_error(self, error_msg: str):
-        """Say what went wrong where the sweep's progress is reported.
-
-        A modal here is opened from a signal handler, which never returns on a
-        headless run and takes the window away from the operator on any other.
-        """
+        """Report measurement failure in the progress area."""
         self.current_amp_label.setText(error_msg)
         self.progress_bar.setValue(0)
 
@@ -1346,16 +1277,14 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         self.catalog_editor.raise_()
 
     def _refresh_catalog_editor(self, force: bool = False) -> None:
-        """Show the catalog of the panel in the Tuning Catalog window, if it
-        is open (or if *force*). Edits that were not applied go."""
+        """Refresh the catalog editor, discarding unapplied edits, if open or forced."""
         if force or self.catalog_editor.isVisible():
             self.catalog_editor.set_catalog(
                 self.catalog, self._dac_scale(),
                 read_only=self.is_foreign_module or self.is_capture_tuning)
 
     def _catalog_applied(self, catalog) -> None:
-        """The edited catalog is the array now: the next multisweep and Apply
-        Bias use it."""
+        """Adopt the edited catalog for subsequent multisweeps and Apply Bias."""
         self.catalog = catalog
         self.current_amp_label.setText(
             f"Tuning catalog applied: {len(catalog)} resonators")
@@ -1511,10 +1440,9 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
         parent_widget._start_multisweep_analysis_for_window(self, self.initial_params)
 
     def mark_foreign_module(self, file_module: int) -> None:
-        """Say this file was taken on another module, and stop offering to sweep.
+        """Disable remeasurement when loaded data are from another module.
 
-        Nothing about the file or the session is rewritten; what goes away is
-        the control that would start a measurement from it.
+        The measurement and session module are unchanged.
         """
         self.is_foreign_module = True
         self.rerun_btn.setEnabled(False)
@@ -1529,13 +1457,10 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             f"Module {file_module} measurement, shown but not re-runnable here.")
 
     def mark_capture_tuning(self) -> None:
-        """Say these sweeps came out of a capture file, and stop offering to
-        re-run them.
+        """Mark sections as capture calibration data and disable remeasurement.
 
-        A capture records the one sweep each channel is biased at, so there is
-        no schedule here to sweep again -- a re-run would have to invent the
-        settings the capture does not carry. Everything that reads the sweeps
-        stays: the fits, the grids, the digest.
+        A capture contains calibration sections but not a complete measurement
+        schedule. Display and fitting controls remain available.
         """
         self.is_capture_tuning = True
         self.rerun_btn.setEnabled(False)
@@ -1545,7 +1470,7 @@ class MultisweepPanel(QtWidgets.QWidget, ScreenshotMixin):
             f"{len(self.catalog.names())} channels, as the capture was tuned.")
 
     def _planned_sweeps_text(self) -> str:
-        """How many sweeps the configured call will take, before it starts."""
+        """Return the number of planned amplitude-step and direction combinations."""
         directions = self.initial_params.get('sweep_direction', 'upward')
         n_directions = 1 if isinstance(directions, str) else len(directions)
         return f"{len(self._step_amplitudes) * n_directions} sweeps to take..."

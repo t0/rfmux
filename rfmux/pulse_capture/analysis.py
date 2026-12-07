@@ -391,15 +391,14 @@ def _basis_units_factor(df_calibration, basis: str, units: str):
 
 
 def tuning_sweep(row):
-    """The sweep a tuning row carries, in the frame the channel's
-    samples stream in: ``(frequencies_hz, iq_counts, bias_point)``, or
-    None when the row holds no sweep.
+    """Return a calibration sweep section in the channel's streamed IQ coordinates.
 
-    Catalog tuning rows store unrotated ``iq_volts``. Convert those to
-    counts; ``iq_rotation_deg`` describes the loop, not a programmed ADC
-    phase. Legacy rows store ``iq_complex`` in counts and may carry saved
-    and ADC rotations, which are undone to match their stream frame.
-    *bias_point* is interpolated at the bias frequency, or None without one.
+    The result is ``(frequencies_hz, iq_counts, bias_point)``, or None if no
+    section is stored. Catalog ``iq_volts`` are converted to counts; the
+    recorded ``iq_rotation_deg`` describes the loop and is not an ADC phase.
+    For legacy ``iq_complex`` data in counts, saved and ADC rotations are
+    undone. The bias point is interpolated at the recorded bias frequency,
+    or is None if that frequency is unavailable.
     """
     if not isinstance(row, dict) or "frequencies" not in row:
         return None

@@ -22,7 +22,7 @@ dBm. Circle fits stay in raw IQ counts. For skewed fits made with
 fit_sweeps(normalize=False), the stored normalization metadata selects the scale.
 The histogram figure shows accepted skewed or nonlinear fits: resonant
 frequency coloured by Qr, then log-scale Qr, Qc and Qi distributions.
-Nonlinear fits add a logarithmic histogram of positive ``a`` values.
+Nonlinear fits add a linear histogram of ``a`` values from 0 to 1.
 """
 
 import textwrap
@@ -216,8 +216,8 @@ def plot_fit_histograms(
 
     ``iterations`` and ``directions`` accept one value, multiple values, or
     None for all. Only accepted fits are plotted. ``x_limits`` sets the shared
-    Q histogram range and Qr colour scale. Positive nonlinear ``a`` values
-    up to 1 are plotted on a logarithmic axis.
+    Q histogram range and Qr colour scale. Nonlinear ``a`` values from 0
+    to 1 are plotted on a linear axis.
 
     The returned dictionary contains each parameter's median, spread,
     ``spread_kind``, plotted count ``n``, and total accepted fit count before
@@ -240,7 +240,7 @@ def plot_fit_histograms(
     for param in params:
         values = np.asarray([row["params"].get(param, np.nan) for row in rows])
         lower, upper = (0., 1.) if param == "a" else x_limits
-        above_lower = values > lower if param == "a" else values >= lower
+        above_lower = values >= lower
         values_by_param[param] = values[np.isfinite(values) & above_lower &
                                          (values <= upper)]
     summaries = {}
@@ -265,19 +265,15 @@ def plot_fit_histograms(
         for index, param in enumerate(params, start=1):
             ax = axes[index]
             values = values_by_param[param]
-            limits = x_limits
-            if param == "a":
-                lower = 1e-3
-                if values.size:
-                    lower = 10 ** (np.floor(np.log10(values.min())) - 1)
-                limits = (lower, 1.)
+            limits = (0., 1.) if param == "a" else x_limits
             summary = {"median": None, "spread": None, "spread_kind": spread_kind,
                        "n": len(values), "total": len(rows)}
             summaries[param] = summary
             count = f"N={len(values)}"
             if len(values) < len(rows):
                 count += f" (of total {len(rows)})"
-            ax.set(title=param, xlabel=param, ylabel="Fits", xscale="log",
+            ax.set(title=param, xlabel=param, ylabel="Fits",
+                   xscale="linear" if param == "a" else "log",
                    xlim=limits)
             if param == "a":
                 ax.axvline(BIFURCATION_A, color="C2", linestyle="--",
@@ -286,7 +282,8 @@ def plot_fit_histograms(
                 ax.plot([], [], color="none", label=count)
                 ax.legend(fontsize=10)
                 continue
-            edges = np.geomspace(*limits, 31)
+            edges = (np.linspace(*limits, 31) if param == "a"
+                     else np.geomspace(*limits, 31))
             counts, _ = np.histogram(values, bins=edges)
             ax.stairs(counts, edges, color="C0", linewidth=2)
             median = float(np.median(values))

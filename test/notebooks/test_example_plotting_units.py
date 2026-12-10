@@ -1077,8 +1077,10 @@ def test_nonlinear_fit_histograms_include_a_and_available_quality_factors(plotte
     assert summaries["Qc"]["n"] == summaries["Qi"]["n"] == 2
     assert summaries["a"]["median"] == 0.4
     assert summaries["a"]["n"] == 3
-    assert panels[-1].get_xlim() == (0.01, 1.)
-    assert panels[-1].get_xscale() == "log"
+    assert panels[-1].get_xlim() == (0., 1.)
+    assert panels[-1].get_xscale() == "linear"
+    np.testing.assert_allclose(panels[-1].patches[0].get_data().edges,
+                               np.linspace(0., 1., 31))
     assert panels[-1].lines[0].get_xdata()[0] == BIFURCATION_A
     assert panels[-1].lines[0].get_linestyle() == "--"
     assert panels[-1].lines[0].get_color() == "C2"
@@ -1096,11 +1098,11 @@ def test_nonlinear_a_histogram_shows_small_values_and_counts_zero(plotters):
 
     summaries = plotters.fits.plot_fit_histograms(block, model="nonlinear")
     panel = next(ax for ax in plt.gcf().axes if ax.get_title() == "a")
-    assert panel.get_xlim() == (1e-6, 1.)
-    assert sum(panel.patches[0].get_data().values) == 2
-    assert summaries["a"]["n"] == 2
+    assert panel.get_xlim() == (0., 1.)
+    assert sum(panel.patches[0].get_data().values) == 3
+    assert summaries["a"]["n"] == 3
     assert summaries["a"]["total"] == 3
-    assert "N=2 (of total 3)" in panel.get_legend().get_texts()[1].get_text()
+    assert "N=3" in panel.get_legend().get_texts()[1].get_text()
 
 
 @pytest.mark.parametrize("function", ["plot_magnitude_panels", "plot_iq_panels"])

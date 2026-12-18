@@ -16,12 +16,11 @@ Subcommands:
 
 import click
 import sys
+import threading
 import numpy as np
+import pyqtgraph as pg
 
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.figure import Figure
-
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QRectF, Qt, QTimer
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -52,6 +51,54 @@ WATERFALL_ROWS = 200
 DEPTH_MIN_LOG2 = 6
 DEPTH_MAX_LOG2 = 16
 
+# IQ_COLORS in rfmux.tools.periscope.utils; importing that module costs about a
+# second of startup and sets pyqtgraph's global options for Periscope.
+I_COLOR, Q_COLOR = "#3366CC", "#CC6633"
+
+
+class _Grabber:
+    """Captures back to back on its own thread and keeps only the newest.
+
+    capture() blocks for depth / packet rate, which at the deeper settings is
+    longer than a frame; off the GUI thread it costs the display nothing.  The
+    GUI sets `request` (depth, channels, module) and takes `latest`; one slot
+    rather than a queue, so a slow frame skips stale grabs instead of queueing
+    them."""
+
+    # Long enough for the deepest capture at either firmware's packet rate.
+    TIMEOUT = 0.5
+
+    def __init__(self, consumer, request):
+        self.request = request
+        self.latest = None              # (request, dict) or an exception
+        self._consumer = consumer
+        self._quit = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="hud-grab",
+                                        daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while not self._quit.is_set():
+            req = self.request
+            depth, channels, module = req
+            try:
+                d = self._consumer.capture(depth, channels=channels,
+                                           module=module, timeout=self.TIMEOUT)
+            except Exception as exc:    # noqa: BLE001 - surfaced in the UI
+                self.latest = exc
+                return
+            self.latest = (req, d)
+
+    def take(self):
+        item, self.latest = self.latest, None
+        return item
+
+    def stop(self):
+        """Join the thread: capture() must not be running when the consumer
+        stops, since stop() does not cut short a capture's wait."""
+        self._quit.set()
+        self._thread.join()
+
 
 class HUD(QMainWindow):
     def __init__(self, channel: int = 0, module: int = 1,
@@ -76,62 +123,48 @@ class HUD(QMainWindow):
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
 
-        # matplotlib canvas
-        self._fig = Figure(figsize=(10, 6), tight_layout=True)
-        self._ax_iq = self._fig.add_subplot(3, 1, 1)
-        self._ax_fft = self._fig.add_subplot(3, 1, 2)
-        self._ax_wf = self._fig.add_subplot(3, 1, 3)
-        self._canvas = FigureCanvas(self._fig)
-        # Stretch 1: the canvas absorbs all spare vertical space.  The control
-        # row below is added with the default stretch of 0, so it keeps its
-        # size-hint height however large the window gets.  This is why neither
-        # needs a fixed pixel height -- Qt divides only the *extra* space, in
-        # proportion to these factors.
-        layout.addWidget(self._canvas, 1)
+        plots = pg.GraphicsLayoutWidget()
+        layout.addWidget(plots, 1)
 
-        dummy = np.zeros(1)
-        self._line_i, = self._ax_iq.plot(dummy, label="I", color="C0", lw=0.7)
-        self._line_q, = self._ax_iq.plot(dummy, label="Q", color="C1", lw=0.7)
-        self._line_fft, = self._ax_fft.plot(dummy, color="C2", lw=0.7)
+        # Ranges are set from the data in _refresh(), with hysteresis, rather
+        # than autoranged: autoranging a noisy PSD moves the axis every frame.
+        self._ax_iq = plots.addPlot(row=0, col=0)
+        self._ax_fft = plots.addPlot(row=1, col=0)
+        self._ax_wf = plots.addPlot(row=2, col=0)
+        for ax in (self._ax_iq, self._ax_fft, self._ax_wf):
+            ax.disableAutoRange()
+            ax.setMenuEnabled(False)
+        self._ax_fft.setXLink(self._ax_wf)
 
-        self._mean_i_line = self._ax_iq.axhline(
-            0, color="C0", linestyle="-.", lw=0.8, alpha=0.6)
-        self._mean_q_line = self._ax_iq.axhline(
-            0, color="C1", linestyle="-.", lw=0.8, alpha=0.6)
+        self._ax_iq.addLegend(offset=(-10, 10))
+        self._line_i = self._ax_iq.plot(pen=pg.mkPen(I_COLOR), name="I")
+        self._line_q = self._ax_iq.plot(pen=pg.mkPen(Q_COLOR), name="Q")
+        self._mean_i_line = pg.InfiniteLine(
+            angle=0, pen=pg.mkPen(I_COLOR, style=Qt.PenStyle.DashDotLine))
+        self._mean_q_line = pg.InfiniteLine(
+            angle=0, pen=pg.mkPen(Q_COLOR, style=Qt.PenStyle.DashDotLine))
+        self._ax_iq.addItem(self._mean_i_line)
+        self._ax_iq.addItem(self._mean_q_line)
+        self._line_fft = self._ax_fft.plot(pen=pg.mkPen("#59A14F"))
 
-        # Waterfall: a rolling history of the same PSD drawn above it.
-        #
-        # Deliberately reuses pxx rather than recomputing: the FFT is the
-        # expensive part of a frame and the two views want identical data, so a
-        # discrepancy between them would be a bug rather than a feature.
-        #
-        # The image is allocated on the first frame, because its width is the PSD
-        # length -- which depends on nperseg, and therefore on a slider.
+        self._ax_iq.setLabels(left="ADC counts", bottom="Packet")
+        self._ax_fft.setLabels(left="PSD (dB/Hz)", bottom="Frequency (MHz)")
+        self._ax_wf.setLabels(left="Frames ago", bottom="Frequency (MHz)")
+        self._ax_iq.showGrid(x=True, y=True, alpha=0.3)
+        self._ax_fft.showGrid(x=True, y=True, alpha=0.3)
+
+        # Waterfall: a rolling history of the PSD drawn above it, row k being
+        # k frames ago.  Sized on the first frame, since its width is the PSD
+        # length, which follows the nperseg slider.
+        self._wf_image = pg.ImageItem(axisOrder="row-major")
+        self._wf_image.setColorMap(pg.colormap.get("viridis"))
+        self._ax_wf.addItem(self._wf_image)
+        self._ax_wf.setYRange(0, WATERFALL_ROWS, padding=0)
         self._wf_data = None
-        self._wf_image = None
-        self._wf_bins = 0
         self._wf_clim = None
 
-        # Blitting state.  The cached backgrounds hold everything static, so
-        # a frame only has to re-render the three artists that actually change.
-        # They go stale whenever an axis limit moves, which autoscaling does,
-        # so _draw() re-caches when it detects that and blits otherwise.
-        self._bg = None
-        self._lims = None
-
-        # Axis extents, set when they change rather than autoscaled per frame.
         self._iq_xmax = None
         self._fft_xlim = None
-
-        self._ax_iq.legend(loc="upper right", fontsize=8)
-        self._ax_iq.set_ylabel("ADC counts")
-        self._ax_iq.set_xlabel("Packet")
-        self._ax_fft.set_ylabel("PSD (dB/Hz)")
-        self._ax_fft.set_xlabel("Frequency (MHz)")
-        self._ax_wf.set_ylabel("Frames ago")
-        self._ax_wf.set_xlabel("Frequency (MHz)")
-        self._ax_iq.grid(True)
-        self._ax_fft.grid(True)
 
         # Controls
         #
@@ -204,16 +237,15 @@ class HUD(QMainWindow):
         self._status = QLabel("starting...")
         layout.addWidget(self._status)
 
-        # Each tick grabs afresh, so both controls take effect on the next
-        # frame with nothing to restart: they change what the next capture()
-        # asks for.
+        # Controls change what the grabber asks for next; nothing restarts.
         self._ch_spin.valueChanged.connect(self._on_channel_changed)
         self._mod_spin.valueChanged.connect(self._on_module_changed)
 
-        # The display rate bounds the work done. Otherwise, the HUD would grab
-        # and redraw hundreds of times a second and progressively bog down as
-        # the Qt event queue backed up.
+        self._grabber = _Grabber(self._consumer, self._request())
+
+        # Draws the newest grab, if there is one, at the display rate.
         self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.timeout.connect(self._tick)
         self._timer.start(int(1000 / REFRESH_FPS))
 
@@ -234,28 +266,26 @@ class HUD(QMainWindow):
         parent_layout.addLayout(box)
         return sld
 
+    def _request(self) -> tuple[int, int, int]:
+        # Channels 1..selected: the one we want is the last column.
+        return (self.depth, self.channel + 1, self.module)
+
     def _on_channel_changed(self, value: int):
         self.channel = value - 1        # GUI is 1-indexed
+        self._grabber.request = self._request()
 
     def _on_renormalize(self):
         """Drop the latched waterfall colour scale so the next row relatches."""
         self._wf_clim = None
 
-    def _close_consumer(self):
-        if self._consumer is not None:
-            self._consumer.stop()
-            self._consumer = None
-
-    def resizeEvent(self, event):
-        """Drop the blit cache: the cached bitmaps are the old geometry."""
-        self._bg = None
-        super().resizeEvent(event)
-
     def closeEvent(self, event):
         """Release the fastrxd client slot when the window goes away, rather than
         leaving it held until the interpreter exits."""
         self._timer.stop()
-        self._close_consumer()
+        if self._consumer is not None:
+            self._grabber.stop()
+            self._consumer.stop()
+            self._consumer = None
         super().closeEvent(event)
 
     def _on_depth_changed(self, value: int):
@@ -263,38 +293,24 @@ class HUD(QMainWindow):
         raises rather than degrading."""
         self.depth = 1 << value
         self._nperseg_slider.setMaximum(self.depth)
+        self._grabber.request = self._request()
 
     def _on_module_changed(self, value: int):
         self.module = value # both 1-indexed
-
-    # Grab timeout.  Bounded by the frame interval rather than generous, because
-    # _tick() runs inline on the GUI thread: a grab that waits longer than a frame
-    # freezes the window for exactly as long as it waits.  A module the
-    # transmitter is not sending would otherwise block for the full timeout on
-    # every tick, which reads as the whole application hanging.
-    GRAB_TIMEOUT = 1.0 / REFRESH_FPS
+        self._grabber.request = self._request()
 
     def _tick(self):
-        """Grab and render, inline on the GUI thread.
-
-        get_samples() costs ~2 ms at these depths and a redraw ~2 ms, against a
-        67 ms frame budget at 15 fps -- so there is no reason to grab on a
-        separate thread.  Doing it here keeps the data path obvious and means
-        the display rate, not the packet rate, sets how much work happens.
-
-        The corollary is that nothing here may block for longer than a frame; see
-        GRAB_TIMEOUT.
-        """
-        try:
-            # Channels 1..selected: the one we want is the last column.
-            d = self._consumer.capture(
-                    self.depth, channels=self.channel + 1, module=self.module,
-                    timeout=self.GRAB_TIMEOUT)
-        except Exception as exc:                # noqa: BLE001 - surfaced in the UI
+        """Draw the newest grab, if one has arrived since the last frame."""
+        item = self._grabber.take()
+        if item is None:
+            return
+        if isinstance(item, Exception):
             # No reconnect attempt: a failure here (e.g. fastrxd restarting)
             # is reported and the HUD needs to be relaunched to recover.
-            self._status.setText(f"grab failed: {exc}")
+            self._timer.stop()
+            self._status.setText(f"grab failed: {item}")
             return
+        (_, channels, module), d = item
 
         if len(d["seq"]) == 0:
             # Distinguish "this module is not in the stream" from "nothing is
@@ -302,11 +318,11 @@ class HUD(QMainWindow):
             # modules_seen (every module observed while capturing) tells us
             # which it is.
             seen = d.get("modules_seen", 0)
-            if seen and not (seen & (1 << (self.module - 1))):
+            if seen and not (seen & (1 << (module - 1))):
                 present = ", ".join(str(m + 1) for m in range(self._fastrx.NUM_MODULES)
                                     if seen & (1 << m))
                 self._status.setText(
-                    f"module {self.module} is not being transmitted "
+                    f"module {module} is not being transmitted "
                     f"(streaming: {present})")
             else:
                 self._status.setText("no packets (is the transmitter streaming?)")
@@ -318,15 +334,12 @@ class HUD(QMainWindow):
             # channels are arriving instead, in channel terms: bit p of the
             # wire's pipe_snapshot covers channels p*MAX_SAMPLES+1 onwards.
             self._status.setText(
-                f"channel {self.channel + 1} is not being transmitted "
+                f"channel {channels} is not being transmitted "
                 f"(transmitted: {self._channel_ranges(d['pipe_snapshot'])})")
             return
 
-        # Counted here, once, for a grab that returned packets.  _refresh() used
-        # to bump it as well, double-counting -- and wrongly, since _refresh can
-        # return early on a too-short batch, which does not mean the grab failed.
         self._n_grabs += 1
-        self._refresh(d["i"][:, -1], d["q"][:, -1], d["seq"])
+        self._refresh(d["i"][:, -1], d["q"][:, -1], d["seq"], module, channels)
 
     def _channel_ranges(self, snapshot: int) -> str:
         """The channels a pipe_snapshot covers, as merged 1-indexed ranges."""
@@ -343,30 +356,23 @@ class HUD(QMainWindow):
             p += 1
         return ", ".join(f"{lo}-{hi}" for lo, hi in ranges) or "none"
 
-    def _refresh(self, i_ch, q_ch, seq):
-        ch = self.channel
+    def _refresh(self, i_ch, q_ch, seq, module, channel):
         i_ch = i_ch.astype(np.float32)
         q_ch = q_ch.astype(np.float32)
         n = len(i_ch)
         if n < 4:
             return
 
-        xs = np.arange(n)
-
-        self._line_i.set_data(xs, i_ch)
-        self._line_q.set_data(xs, q_ch)
-        # x follows the capture length; y autoscales with hysteresis so the blit
-        # cache survives a stationary signal (see _autoscale_y).
+        self._line_i.setData(i_ch)
+        self._line_q.setData(q_ch)
         if self._iq_xmax != n:
             self._iq_xmax = n
-            self._ax_iq.set_xlim(0, n)
+            self._ax_iq.setXRange(0, n, padding=0)
         self._autoscale_y(self._ax_iq,
                           float(min(i_ch.min(), q_ch.min())),
                           float(max(i_ch.max(), q_ch.max())))
-
-        for ln, y in ((self._mean_i_line, i_ch.mean()),
-                      (self._mean_q_line, q_ch.mean())):
-            ln.set_ydata([y, y])
+        self._mean_i_line.setValue(float(i_ch.mean()))
+        self._mean_q_line.setValue(float(q_ch.mean()))
 
         cx = i_ch + 1j * q_ch
         nperseg = min(self._nperseg_slider.value(), n)
@@ -378,131 +384,63 @@ class HUD(QMainWindow):
         pxx = np.fft.fftshift(pxx)
         db = 10 * np.log10(pxx + 1e-12)
         mhz = freq / 1e6
-        self._line_fft.set_data(mhz, db)
+        self._line_fft.setData(mhz, db)
         if self._fft_xlim != (mhz[0], mhz[-1]):
             self._fft_xlim = (mhz[0], mhz[-1])
-            self._ax_fft.set_xlim(mhz[0], mhz[-1])
+            self._ax_fft.setXRange(mhz[0], mhz[-1], padding=0)
         self._autoscale_y(self._ax_fft, float(db.min()), float(db.max()))
 
         self._update_waterfall(mhz, db)
-        self._draw()
 
         gaps = int(np.count_nonzero(np.diff(seq.astype(np.int64)) != 1))
         rms = float(np.sqrt(np.mean(i_ch ** 2 + q_ch ** 2)))
         self._status.setText(
-            f"module {self.module} ch {ch + 1}  packets={n}  "   # channel 1-indexed for display
+            f"module {module} ch {channel}  packets={n}  "
             f"grabs={self._n_grabs}  seq={seq[0]}..{seq[-1]}  gaps={gaps}  "
             f"rms={rms:.1f}")
 
     @staticmethod
     def _autoscale_y(ax, lo, hi):
-        """Autoscale y, but reluctantly, so the blit cache mostly survives.
-
-        Plain autoscale_view() moves the limits by a few counts on every frame
-        even for a stationary signal, which invalidates the cached background
-        every time and costs a full redraw -- slower than not blitting at all.
+        """Autoscale y, but reluctantly, so a noisy trace does not shake the
+        axis every frame.
 
         Widen as soon as data leaves the view, so nothing is ever clipped, but
-        shrink only once the data is comfortably inside it.  A settled signal then
-        stops rescaling entirely while a level change still tracks."""
+        shrink only once the data is comfortably inside it."""
         pad = 0.1 * max(hi - lo, 1.0)
         want = (lo - pad, hi + pad)
-        cur = ax.get_ylim()
+        cur = ax.viewRange()[1]
 
         if lo < cur[0] or hi > cur[1]:
-            ax.set_ylim(min(cur[0], want[0]), max(cur[1], want[1]))
+            ax.setYRange(min(cur[0], want[0]), max(cur[1], want[1]), padding=0)
         elif (hi - lo) < 0.4 * (cur[1] - cur[0]):
-            ax.set_ylim(*want)          # data has shrunk well inside: tighten
-
-    def _draw(self):
-        """Blit the changing artists, re-caching the background when axes move.
-
-        A full redraw re-renders every tick, label, spine and grid line on all
-        three axes and costs ~63 ms -- more than a frame at any useful rate.
-        Blitting restores a cached bitmap of that static furniture and redraws
-        only the artists, at ~15 ms.
-
-        The cache is valid only while the axes are unchanged, so the limits are
-        compared first.  With hysteresis on the y ranges a settled signal rescales
-        about once in seventy frames, so nearly every frame takes the fast path."""
-        axes = (self._ax_iq, self._ax_fft, self._ax_wf)
-        lims = tuple((a.get_xlim(), a.get_ylim()) for a in axes)
-
-        if self._bg is None or lims != self._lims:
-            self._recache(axes)
-            self._lims = lims
-            return
-
-        for bg, (ax, arts) in zip(self._bg, self._animated()):
-            self._canvas.restore_region(bg)
-            for art in arts:
-                ax.draw_artist(art)
-            self._canvas.blit(ax.bbox)
-
-    def _animated(self):
-        """(axis, artists) pairs for everything that changes between frames."""
-        return ((self._ax_iq, (self._line_i, self._line_q,
-                               self._mean_i_line, self._mean_q_line)),
-                (self._ax_fft, (self._line_fft,)),
-                (self._ax_wf, (self._wf_image,)))
-
-    def _recache(self, axes):
-        """Redraw the static furniture and cache it, without the data in it.
-
-        The artists must be hidden for this draw.  Capturing them into the
-        background leaves that frame's trace painted into every subsequent
-        blit -- a frozen ghost of the PSD sitting behind the live one, which is
-        exactly what a stale background looks like."""
-        animated = [art for _, arts in self._animated() for art in arts]
-        for art in animated:
-            art.set_visible(False)
-        try:
-            self._canvas.draw()
-            self._bg = [self._canvas.copy_from_bbox(a.bbox) for a in axes]
-        finally:
-            for art in animated:
-                art.set_visible(True)
-
-        # Draw them once now, so the frame that pays for a re-cache still shows
-        # current data rather than an empty pane.
-        for bg, (ax, arts) in zip(self._bg, self._animated()):
-            self._canvas.restore_region(bg)
-            for art in arts:
-                ax.draw_artist(art)
-            self._canvas.blit(ax.bbox)
+            ax.setYRange(*want, padding=0)
 
     def _update_waterfall(self, mhz, db):
         """Scroll one PSD row into the waterfall.
 
         Reallocates only when the PSD length changes, which happens when the
         nperseg or depth slider moves -- not per frame."""
-        if self._wf_bins != len(db):
-            self._wf_bins = len(db)
-            self._wf_data = np.full((WATERFALL_ROWS, self._wf_bins),
-                                    np.nan, dtype=np.float32)
+        if self._wf_data is None or self._wf_data.shape[1] != len(db):
+            self._wf_data = np.full((WATERFALL_ROWS, len(db)), np.nan,
+                                    dtype=np.float32)
             self._wf_clim = None
-            if self._wf_image is not None:
-                self._wf_image.remove()
-            self._wf_image = self._ax_wf.imshow(
-                self._wf_data, aspect="auto", origin="lower",
-                interpolation="nearest", cmap="viridis",
-                extent=(mhz[0], mhz[-1], 0, -WATERFALL_ROWS))
-            # New image object and new extent: the cached backgrounds describe
-            # the old one.
-            self._bg = None
+            # Bin centres, so a bin is drawn centred on its frequency.
+            df = mhz[1] - mhz[0]
+            self._wf_rect = QRectF(mhz[0] - df / 2, 0,
+                                   len(db) * df, WATERFALL_ROWS)
 
-        # New data enters at the bottom and history scrolls upwards.
+        # Row 0 is this frame; history scrolls upwards.
         self._wf_data[1:] = self._wf_data[:-1]
         self._wf_data[0] = db
-
-        self._wf_image.set_data(self._wf_data)
 
         # Colour scale latched from the first row, then held.
         if self._wf_clim is None:
             lo = np.floor(np.percentile(db, 5) / 10.0) * 10.0
             hi = np.ceil(np.percentile(db, 99) / 10.0) * 10.0
             self._wf_clim = (lo, max(hi, lo + 10.0))
-            self._wf_image.set_clim(*self._wf_clim)
+
+        self._wf_image.setImage(self._wf_data, autoLevels=False,
+                                levels=self._wf_clim, rect=self._wf_rect)
 
 
 @cli.command(name="hud")

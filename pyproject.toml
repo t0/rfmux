@@ -60,8 +60,9 @@ dependencies = [
   "windows-curses; sys_platform == 'win32'",  # rfmux firmware discover
   "xmodem",
   # Intel Threading Building Blocks for numba parallel execution.
-  # On macOS, you need libomp instead
-  "tbb; sys_platform != 'darwin'",
+  # Wheels exist for x86-64 Linux and Windows only; elsewhere (macOS, ARM)
+  # numba uses its OpenMP or workqueue layer instead
+  "tbb; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and platform_machine == 'AMD64')",
 ]
 
 # 3.10: rfmux/core/crs.py uses match/case, so 3.9 cannot import the package.

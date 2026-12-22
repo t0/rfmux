@@ -252,12 +252,12 @@ def hwm_lookup_constructor(loader, node):
 
 class YAMLLoader(yaml.SafeLoader):
 
-    # We allow some hooks to be queued when the document
-    # is finished loading.
-    __finalize_hooks = []
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+
+        # Called when the document is finished loading. They are this
+        # document's alone: the mock's would redirect any other's boards.
+        self.__finalize_hooks = []
 
         # Plumbing
         self.add_constructor("!include", yaml_include_constructor)

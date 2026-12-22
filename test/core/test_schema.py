@@ -18,7 +18,9 @@ This test script can be invoked in two ways:
 
 import rfmux
 import pytest
+import sys
 import textwrap
+import types
 
 
 @pytest.mark.portable
@@ -149,6 +151,23 @@ def test_channels_know_the_resonators_mapped_to_them(tmp_path):
     channels = s.query(rfmux.CRS).one().module[1].channel
     assert channels[5].resonator.name == "steve"
     assert channels[6].resonator is None
+
+
+@pytest.mark.portable
+def test_a_flavour_hook_runs_for_its_own_document_alone(monkeypatch):
+    """The mock's hook redirects every board of the map it is given."""
+    given = []
+    flavour = types.ModuleType("a_flavour")
+    flavour.CRS = rfmux.CRS
+    flavour.yaml_hook = given.append
+    monkeypatch.setitem(sys.modules, "a_flavour", flavour)
+
+    board = '- !CRS { serial: "0024" }'
+    flavoured = f'!HardwareMap\n- !flavour "a_flavour"\n{board}'
+    first = rfmux.load_session(flavoured)
+    rfmux.load_session(f"!HardwareMap\n{board}")
+    second = rfmux.load_session(flavoured)
+    assert given == [first, second]
 
 
 if __name__ == "__main__":

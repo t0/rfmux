@@ -428,13 +428,6 @@ class Session(sqlalchemy.orm.Session):
         return super().get_bind(*args, **kwargs)
 
 
-class _Connection(sqlite3.Connection):
-    """A connection that holds on to its _Database until it is closed."""
-
-    def __del__(self):
-        self.close()
-
-
 class _Database:
     """A SQLite file that lasts as long as something is using it.
 
@@ -446,14 +439,13 @@ class _Database:
     def __init__(self):
         directory = tempfile.mkdtemp(prefix="rfmux-")
         self.path = os.path.join(directory, "hardware_map.db")
-        self._connections = weakref.WeakSet()
+        self._connections = set()
         weakref.finalize(
             self, self._remove, directory, self._connections, os.getpid()
         )
 
-    def connect(self, *args, **kwargs) -> _Connection:
-        connection = _Connection(*args, **kwargs)
-        connection.database = self
+    def connect(self, *args, **kwargs) -> sqlite3.Connection:
+        connection = sqlite3.Connection(*args, **kwargs)
         self._connections.add(connection)
         return connection
 
@@ -461,9 +453,8 @@ class _Database:
     def _remove(directory, connections, pid):
         if os.getpid() != pid:
             return  # A fork: the database is its parent's
-        # Any left are open because Python is exiting. Windows does not
-        # delete a file that is.
-        for connection in list(connections):
+        # Windows does not delete a file that is open
+        for connection in connections:
             connection.close()
         shutil.rmtree(directory, ignore_errors=True)
 

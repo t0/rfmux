@@ -16,11 +16,15 @@ __all__ = [
     "Session",
 ]
 
+import asyncio
+import contextlib
+import functools
 import logging
 import os
-import time
-import asyncio
-import functools
+import shutil
+import tempfile
+import threading
+import weakref
 
 import sqlalchemy
 import sqlalchemy.orm
@@ -325,7 +329,7 @@ class macro:
 
             # Say something about the call
             l = logging.getLogger(__name__)
-            l.debug(f"{obj}: Invoking {func.__name__}(...)")
+            l.debug("%s: Invoking %s(...)", obj, func.__name__)
 
             # Invoke the macro.
             return await func(obj, *args, **kwargs)
@@ -421,18 +425,75 @@ class Boolean(sqlalchemy.types.TypeDecorator):
 class Session(sqlalchemy.orm.Session):
     """Subclass SQLAlchemy's 'Session' object.
 
-    This subclass is not used here, but it provides a way for experiment code
-    (dfmux.py) to extend it."""
+    A session belongs to the thread that created it, along with its queries
+    and what its objects have yet to load. SQLAlchemy asks this and does not
+    check it, so this does.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._thread = threading.get_ident()
+
+    def get_bind(self, *args, **kwargs):
+        # Called ahead of every statement
+        if self._thread != threading.get_ident():
+            raise RuntimeError(
+                "This object was loaded from the hardware map by another "
+                "thread. Query the hardware map from this one instead."
+            )
+        return super().get_bind(*args, **kwargs)
+
+
+class _Connection(sqlite3.Connection):
+    """A connection that holds on to its _Database until it is closed."""
+
+    def __del__(self):
+        self.close()
+
+
+class _Database:
+    """A SQLite file that lasts as long as something is using it.
+
+    A file, so that every thread can have a connection of its own to the same
+    data. It cannot be unlinked once open: later connections find it by name,
+    as SQLite does the write-ahead log beside it.
+    """
+
+    def __init__(self):
+        directory = tempfile.mkdtemp(prefix="rfmux-")
+        self.path = os.path.join(directory, "hardware_map.db")
+        self._connections = weakref.WeakSet()
+        weakref.finalize(
+            self, self._remove, directory, self._connections, os.getpid()
+        )
+
+    def connect(self, *args, **kwargs) -> _Connection:
+        connection = _Connection(*args, **kwargs)
+        connection.database = self
+        self._connections.add(connection)
+        return connection
+
+    @staticmethod
+    def _remove(directory, connections, pid):
+        if os.getpid() != pid:
+            return  # A fork: the database is its parent's
+        # Any left are open because Python is exiting. Windows does not
+        # delete a file that is.
+        for connection in list(connections):
+            connection.close()
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 def HardwareMap(uri="sqlite:///:memory:", echo=False, data=None, *args, **kwargs):
     """Create a HardwareMap object (which is really a SQLAlchemy Session).
 
-    By default, this function creates an empty in-memory SQLAlchemy session.
+    By default, this function creates an empty session. Its database is a
+    temporary file, removed when the hardware map is no longer in use, and each
+    thread that uses the hardware map has its own session on it.
 
     If the input URI points to an existing hardware map file on disk, this will
-    load the hardware map into an in-memory SQLALchemy session, and close the
-    original connection to the on-disk database.  Thus, changes to the active
+    load a copy of the hardware map, and close the original connection to the
+    on-disk database.  Thus, changes to the active
     session will *not* be stored to disk.  Use `hwm.dump()` to write the changed
     hardware map to disk manually.
 
@@ -447,44 +508,24 @@ def HardwareMap(uri="sqlite:///:memory:", echo=False, data=None, *args, **kwargs
     if not path.startswith(":memory:") and not os.path.exists(path):
         raise IOError(f"Cannot find hardware map database {path}")
 
-    # connection function that retries connections to the database
-    # a few times with exponential backoff
-    def connect():
-        delay = 0.01
-        tries = 10
-        for i in range(tries):
-            try:
-                # copy database from file into memory
-                if not path.startswith(":memory:"):
-                    db = sqlite3.connect(path)
-                    q = "".join([line for line in db.iterdump()])
-                    db.close()
-                    conn = sqlite3.connect(":memory:")
-                    conn.executescript(q)
-                else:
-                    conn = sqlite3.connect(path)
-                    if data is not None:
-                        conn.executescript(data)
-                return conn
-            except sqlite3.OperationalError as e:
-                if i < tries - 1:
-                    logging.exception(
-                        f"Caught OperationalError on connect, "
-                        f"retrying {i+1}/{tries}"
-                    )
-                    time.sleep(delay)
-                    delay *= 2
-                else:
-                    raise e
+    database = _Database()
+    with contextlib.closing(sqlite3.connect(database.path)) as conn:
+        if not path.startswith(":memory:"):
+            with contextlib.closing(sqlite3.connect(path)) as source:
+                source.backup(conn)
+        elif data is not None:
+            conn.executescript(data)
+        # Lets a thread commit while others are reading
+        conn.execute("PRAGMA journal_mode=WAL")
 
-    # Connect to the database
-    if ":memory:" not in path:
-        # always use an in-memory connection, having pre-loaded the database
-        # from disk if necessary above.
-        uri = "sqlite:///:memory:"
-    e = sqlalchemy.create_engine(uri, echo=echo, creator=connect)
+    e = sqlalchemy.create_engine(
+        sqlalchemy.URL.create("sqlite", database=database.path),
+        echo=echo,
+        connect_args={"factory": database.connect, "check_same_thread": False},
+        pool_size=0,  # no limit on the threads
+    )
 
-    # It's possible we're operating on an empty, in-memory database
+    # It's possible we're operating on an empty database
     # (that's one of the use cases we anticipate) -- so ensure all
     # of the relevant tables have been created.
     Base.metadata.create_all(e)

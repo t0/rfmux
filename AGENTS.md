@@ -222,6 +222,14 @@ path = session_mgr.get_export_path("category", "label", ".pkl")
 - Periscope: Qt event loop + asyncio integration
 - Long operations: `QThread` with own asyncio loop
 - h5py is not thread-safe: write from one thread
+- A hardware map may be used from any thread: each has its own session on the
+  same data, and its own objects from it. An object belongs to the thread that
+  queried it, and raises `RuntimeError` if it has to load anything on another
+- The exception is a `CRS`, which another thread may be given to make remote
+  calls with. Give it anything else it needs as plain values, or have it query
+  the hardware map
+- Do not lean on the GIL: state that two threads write needs a lock, a queue
+  or a signal
 
 ## File Structure
 

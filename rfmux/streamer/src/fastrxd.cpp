@@ -63,7 +63,6 @@
 #include "fastrx.h"
 
 #include <atomic>
-#include <immintrin.h>   /* _mm_pause */
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -287,9 +286,9 @@ static uint32_t pipelines_within_mtu(uint32_t mtu) {
  * size less XDP_PACKET_HEADROOM, rounded down to 128, and
  * the MTU plus Ethernet, two VLAN tags and FCS (26 bytes) must fit.
  *
- * The chunk cannot be enlarged past this: xdp_umem_reg() refuses one bigger
- * than a page, so on x86-64 no zero-copy buffer exceeds 4096 bytes and any
- * driver without multi-buffer support is capped here. */
+ * xdp_umem_reg() refuses a chunk bigger than a page, so with 4 KiB pages
+ * the chunk cannot be enlarged past FASTRXD_FRAME_SIZE, and any driver
+ * without multi-buffer support is capped here. */
 static uint32_t single_chunk_mtu_limit() {
 	uint32_t frame = (FASTRXD_FRAME_SIZE - kXdpHeadroom) & ~127u;
 	return frame - 26;
@@ -897,7 +896,7 @@ private:
 			uint32_t avail = xsk_ring_cons__peek(&s_.rx, kRxBatch, &idx_rx);
 			if (!avail) {
 				flush_returns(); /* frames clients handed back this pass */
-				_mm_pause(); /* Nothing to do */
+				cpu_relax(); /* Nothing to do */
 				continue;
 			}
 
@@ -910,8 +909,8 @@ private:
 							idx_rx + i + kPrefetchAhead);
 					const char* p = static_cast<const char*>(s_.umem_area)
 							+ pf->addr + kNetHdrLen;
-					_mm_prefetch(p, _MM_HINT_T0);
-					_mm_prefetch(p + FASTRXD_CACHELINE, _MM_HINT_T0);
+					__builtin_prefetch(p);
+					__builtin_prefetch(p + FASTRXD_CACHELINE);
 				}
 
 				uint64_t frame_base = d->addr & ~(uint64_t)(FASTRXD_FRAME_SIZE - 1);
@@ -1318,7 +1317,7 @@ int main(int argc, char** argv) {
 			if ((uint32_t)mtu > limit)
 				die("%s: MTU %d needs more than one zero-copy buffer, and this "
 					"driver cannot spread a packet across several.  A buffer "
-					"cannot exceed a page (%u bytes), so the MTU here can be at "
+					"is %u bytes, so the MTU here can be at "
 					"most %u; the NIC's own maximum does not enter into it.\n"
 					"fastrxd: run:  sudo ip link set dev %s mtu %u",
 					ifname, mtu, FASTRXD_FRAME_SIZE, limit, ifname, limit);

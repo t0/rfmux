@@ -41,9 +41,9 @@ $ uv pip install -e .
 ```
 
 **Note:** rfmux now uses a C++ extension for packet processing.  PyPI hosts
-pre-built binaries (wheels) for common platforms (Linux x86_64, macOS,
-Windows). If wheels aren't available for your platform, you'll need a C++
-compiler. See [Installation Guide](docs/installation.md) for details.
+pre-built binaries (wheels) for common platforms (Linux x86_64 and aarch64,
+macOS, Windows). If wheels aren't available for your platform, you'll need a
+C++ compiler. See [Installation Guide](docs/installation.md) for details.
 
 ### Interactive GUI
 

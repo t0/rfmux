@@ -25,7 +25,6 @@
 #include <vector>
 
 #include <fcntl.h>
-#include <immintrin.h> /* _mm_pause */
 #include <liburing.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -280,7 +279,7 @@ private:
 			const char* nx = reinterpret_cast<const char*>(
 					&entries[(t + 1) & (FASTRXD_NUM_FRAMES - 1)]);
 			for (size_t off = 0; off < sizeof(fastrxd_desc); off += FASTRXD_CACHELINE)
-				_mm_prefetch(nx + off, _MM_HINT_T0);
+				__builtin_prefetch(nx + off);
 		}
 
 		d = entries[t & (FASTRXD_NUM_FRAMES - 1)];
@@ -329,7 +328,7 @@ private:
 		while (!st.stop_requested()) {
 			fastrxd_desc d;
 			if (!desc_pop(d)) {
-				_mm_pause();
+				cpu_relax();
 				continue;
 			}
 
@@ -516,7 +515,7 @@ public:
 			 */
 			state_.store(State::idle, std::memory_order_seq_cst);
 			while (busy_.load(std::memory_order_seq_cst))
-				_mm_pause();
+				cpu_relax();
 
 			/* on_packet() may have moved us to 'full' after our
 			 * store above but before it saw idle; it has now left,
@@ -729,7 +728,7 @@ public:
 		  stride_(stride_for(channels_)),
 		  limit_(n_packets),
 		  queue_depth_(queue_depth),
-		  ring_bytes_((ring_bytes + kChunkAlign - 1) & ~(kChunkAlign - 1)) {
+		  ring_bytes_(round_to_pages(ring_bytes)) {
 
 		if (path_.empty())
 			throw py::value_error("path must not be empty");
@@ -899,7 +898,7 @@ protected:
 			 * we write matters anyway. */
 			while (state_.load(std::memory_order_acquire) != State::failed
 					&& ring_bytes_ - (head - tail_.load(std::memory_order_acquire)) < pad)
-				_mm_pause();
+				cpu_relax();
 			if (state_.load(std::memory_order_acquire) != State::failed) {
 				std::memset(map_ + (head % ring_bytes_), 0, pad);
 				head_.store(head + pad, std::memory_order_release);
@@ -924,10 +923,15 @@ protected:
 private:
 	/* O_DIRECT submission granularity: every write is this-aligned in both
 	 * file offset and length, which satisfies O_DIRECT on any device with
-	 * logical blocks up to 4 KiB (i.e. all of them). It doubles as the page
-	 * alignment the double-mapped ring needs; this code is gated to x86_64
-	 * (see CMakeLists.txt), where pages are 4 KiB. */
+	 * logical blocks up to 4 KiB (i.e. all of them). */
 	static constexpr uint64_t kChunkAlign = 4096;
+
+	/* The double-mapped ring must be whole pages, which are up to 64 KiB on
+	 * aarch64 and always a multiple of kChunkAlign. */
+	static uint64_t round_to_pages(uint64_t bytes) {
+		const uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
+		return (bytes + page - 1) & ~(page - 1);
+	}
 
 	static constexpr uint64_t kChunkMax = 1 << 20; /* largest single write */
 

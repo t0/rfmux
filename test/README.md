@@ -158,17 +158,17 @@ pygetdata wheel. Two tests skip on Windows:
 event loop used there does not support, and
 `test/mock/test_server_exits_with_parent.py`, which kills its client with
 `SIGKILL`. With fastrx built and the test group installed, every tier below
-`hardware` reports zero skips on Linux.
+`hardware` reports zero skips on Linux x86_64.
 
 ## CI
 
 `.github/workflows/periscope-tests.yml` runs the quick tier and the acquisition
-tier on ubuntu, windows and macos, with `fail-fast: false`. Between them that is
-every test that does not need a board, with one exception: no workflow runs
-`test/test_fastrx_file.py`. `periscope-tests.yml` installs neither libxdp,
-libbpf nor liburing, so the file skips at collection there, and `build.yml`
-builds fastrx with `FASTRX_REQUIRED=ON` but runs only
-`test/streamer/test_packets.py`.
+tier on ubuntu (x86_64 and aarch64), windows and macos, with
+`fail-fast: false`. Between them that is every test that does not need a board,
+except the ones that need fastrx: `periscope-tests.yml` installs neither libxdp,
+libbpf nor liburing, so those skip there. `build.yml` builds fastrx with
+`FASTRX_REQUIRED=ON` on both Linux architectures, and its `fastrx-veth` job runs
+`test/streamer/test_fastrxd_veth` and `test/test_fastrx_file.py`.
 
 It triggers on push and pull request against `main`, plus `workflow_dispatch`. A
 long-lived branch gets **no CI until it opens a PR**, so run the tiers locally

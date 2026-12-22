@@ -294,9 +294,8 @@ class ReadoutModule(HWMResource):
     __mapper_args__ = {"polymorphic_identity": __package__, "polymorphic_on": "_cls"}
 
     def __init__(self, *args, **kwargs):
-        if "channel" not in kwargs and "channels" not in kwargs:
-            kwargs["channels"] = [ReadoutChannel(channel=c + 1) for c in range(1024)]
-
+        # Every channel, unless told which: see _insert_channels
+        self._all_channels = "channel" not in kwargs and "channels" not in kwargs
         super().__init__(*args, **kwargs)
 
     def __repr__(self):
@@ -388,6 +387,22 @@ class ReadoutChannel(HWMResource):
         doc="Shortcut through channelmapping to associated resonator obj.",
         overlaps="resonator,readout_channel",
     )
+
+
+@sqlalchemy.event.listens_for(ReadoutModule, "after_insert", propagate=True)
+def _insert_channels(mapper, connection, module):
+    """Give a new module its channels.
+
+    As rows, and not as ReadoutChannel objects: a board has 8192, and
+    SQLAlchemy takes about 20 times as long to insert that many objects.
+    """
+    if module._all_channels:
+        connection.execute(
+            sqlalchemy.insert(ReadoutChannel.__table__),
+            [{"_cls": ReadoutChannel.__mapper__.polymorphic_identity,
+              "_mod_pk": module._pk,
+              "channel": c + 1} for c in range(1024)],
+        )
 
 
 class Wafer(HWMResource):

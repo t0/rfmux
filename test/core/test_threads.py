@@ -24,6 +24,7 @@ import gc
 import os
 import pytest
 import rfmux
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -150,6 +151,14 @@ def test_a_macro_runs_on_another_thread_after_a_commit(hwm):
 def test_an_unused_hardware_map_leaves_nothing_behind(
         collect, caplog, tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    remove, removed = shutil.rmtree, []
+
+    def rmtree(directory, **kwargs):
+        if os.path.dirname(directory) == str(tmp_path):
+            removed.append(os.listdir(directory))
+        remove(directory, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", rmtree)
     gc.collect()
     gc.disable()  # so that collect is what does it
     try:
@@ -162,6 +171,8 @@ def test_an_unused_hardware_map_leaves_nothing_behind(
     finally:
         gc.enable()
     assert not list(tmp_path.iterdir())
+    # Closed first, as Windows needs: SQLite removes its log on closing
+    assert removed == [["hardware_map.db"]]
     assert caplog.text == ""
 
 

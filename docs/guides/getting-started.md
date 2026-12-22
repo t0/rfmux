@@ -15,9 +15,20 @@ s = rfmux.load_session('!HardwareMap [ !CRS { serial: "0033" } ]')
 # Query for CRS board
 crs = s.query(rfmux.CRS).one()
 
-# Resolve remote connection (async)
-await crs.resolve()
+# Call it
+await crs.get_firmware_release()
 ```
+
+A board is "resolved" when it is first used: its methods and constants are
+retrieved from it. Awaiting a call does this without blocking, so boards that
+are called in parallel (`await s.query(rfmux.CRS).get_firmware_release()`)
+resolve in parallel, and a board that is not used is not contacted. If the
+first use is a constant (`crs.UNITS.VOLTS`), Python blocks until the board
+answers. Tab completion also resolves a board, and waits up to a second for
+its names.
+
+To resolve ahead of time, `await crs.resolve()`. Until a board resolves,
+`hasattr(crs, ...)` is true of any name.
 
 ## Mock Mode for Offline Development
 
@@ -31,11 +42,10 @@ s = rfmux.load_session("""
 """)
 
 crs = s.query(rfmux.CRS).one()
-await crs.resolve()
 ```
 
 For an interactive session, use the helper instead. It builds the session,
-resolves it, configures simulated resonators and starts streaming in one call:
+configures simulated resonators and starts streaming in one call:
 
 ```python
 from rfmux.mock.helpers import create_mock_crs
@@ -141,8 +151,8 @@ whenever it detects an IPython session. There is nothing to enable:
 
 ```python
 # In IPython/Jupyter, these are equivalent:
-await crs.resolve()
-crs.resolve()  # awaitless supplies the await
+await crs.get_firmware_release()
+crs.get_firmware_release()  # awaitless supplies the await
 
 # In a plain .py script neither applies: use asyncio.run() around an async main().
 ```

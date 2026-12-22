@@ -59,6 +59,7 @@ dependencies = [
   "tuber-client[async]>=0.18.8",
   "windows-curses; sys_platform == 'win32'",  # rfmux firmware discover
   "xmodem",
+  "zeroconf",  # board discovery (rfmux/core/discovery.py)
   # Intel Threading Building Blocks for numba parallel execution.
   # On macOS, you need libomp instead
   "tbb; sys_platform != 'darwin'",

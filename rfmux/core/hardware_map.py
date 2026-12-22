@@ -34,6 +34,8 @@ import sqlite3
 
 import tuber
 
+from . import discovery
+
 from sqlalchemy.inspection import inspect as sqlinspect
 from sqlalchemy.orm import DeclarativeBase
 
@@ -466,18 +468,18 @@ class _Database:
         shutil.rmtree(directory, ignore_errors=True)
 
 
-def HardwareMap(uri="sqlite:///:memory:", echo=False, data=None, *args, **kwargs):
-    """Create a HardwareMap object (which is really a SQLAlchemy Session).
+class HardwareMap(sqlalchemy.orm.scoped_session):
+    """A HardwareMap object (which is really a SQLAlchemy Session).
 
-    By default, this function creates an empty session. Its database is a
-    temporary file, removed when the hardware map is no longer in use, and each
-    thread that uses the hardware map has its own session on it.
+    By default, this is an empty session. Its database is a temporary file,
+    removed when the hardware map is no longer in use, and each thread that
+    uses the hardware map has its own session on it.
 
     If the input URI points to an existing hardware map file on disk, this will
     load a copy of the hardware map, and close the original connection to the
-    on-disk database.  Thus, changes to the active
-    session will *not* be stored to disk.  Use `hwm.dump()` to write the changed
-    hardware map to disk manually.
+    on-disk database.  Thus, changes to the active session will *not* be stored
+    to disk.  Use `hwm.dump()` to write the changed hardware map to disk
+    manually.
 
     An IOError is raised if the input URI points to a hardware map file path
     that does not exist.
@@ -486,37 +488,73 @@ def HardwareMap(uri="sqlite:///:memory:", echo=False, data=None, *args, **kwargs
     call to `hwm.dumps()` and is loaded into the database on connect.
     """
 
-    path = uri.replace("sqlite:///", "")
-    if not path.startswith(":memory:") and not os.path.exists(path):
-        raise IOError(f"Cannot find hardware map database {path}")
+    def __init__(self, uri="sqlite:///:memory:", echo=False, data=None, *args, **kwargs):
+        path = uri.replace("sqlite:///", "")
+        if not path.startswith(":memory:") and not os.path.exists(path):
+            raise IOError(f"Cannot find hardware map database {path}")
 
-    database = _Database()
-    with contextlib.closing(sqlite3.connect(database.path)) as conn:
-        if not path.startswith(":memory:"):
-            with contextlib.closing(sqlite3.connect(path)) as source:
-                source.backup(conn)
-        elif data is not None:
-            conn.executescript(data)
-        # Lets a thread commit while others are reading
-        conn.execute("PRAGMA journal_mode=WAL")
+        database = _Database()
+        with contextlib.closing(sqlite3.connect(database.path)) as conn:
+            if not path.startswith(":memory:"):
+                with contextlib.closing(sqlite3.connect(path)) as source:
+                    source.backup(conn)
+            elif data is not None:
+                conn.executescript(data)
+            # Lets a thread commit while others are reading
+            conn.execute("PRAGMA journal_mode=WAL")
 
-    e = sqlalchemy.create_engine(
-        sqlalchemy.URL.create("sqlite", database=database.path),
-        echo=echo,
-        connect_args={"factory": database.connect, "check_same_thread": False},
-        pool_size=0,  # no limit on the threads
-    )
-
-    # It's possible we're operating on an empty database
-    # (that's one of the use cases we anticipate) -- so ensure all
-    # of the relevant tables have been created.
-    Base.metadata.create_all(e)
-
-    return sqlalchemy.orm.scoped_session(
-        sqlalchemy.orm.sessionmaker(
-            bind=e, query_cls=HWMQuery, class_=Session, *args, **kwargs
+        e = sqlalchemy.create_engine(
+            sqlalchemy.URL.create("sqlite", database=database.path),
+            echo=echo,
+            connect_args={"factory": database.connect, "check_same_thread": False},
+            pool_size=0,  # no limit on the threads
         )
-    )
+
+        # It's possible we're operating on an empty database
+        # (that's one of the use cases we anticipate) -- so ensure all
+        # of the relevant tables have been created.
+        Base.metadata.create_all(e)
+
+        super().__init__(
+            sqlalchemy.orm.sessionmaker(
+                bind=e, query_cls=HWMQuery, class_=Session, *args, **kwargs
+            )
+        )
+
+    @staticmethod
+    def discover(wait: float = 0.5) -> "HardwareMap":
+        """A hardware map of the CRS boards on the local network now.
+
+        It is empty if there are none, and boards that appear later are not
+        added. The first use in a process blocks for ``wait`` seconds while
+        boards answer; half a second is ample.
+
+            >>> hwm = HardwareMap.discover()
+            >>> await hwm.query(CRS).get_firmware_release()
+        """
+        from .schema import CRS
+
+        hwm = HardwareMap()
+        # A set: a board that restarts can briefly be advertised twice
+        serials = {b.serial for b in discovery.boards(wait)}
+        hwm.add_all(CRS(serial=serial) for serial in sorted(serials))
+        hwm.commit()
+        return hwm
+
+    @staticmethod
+    def localhost() -> "HardwareMap":
+        """A hardware map of the CRS board this code is running on.
+
+        For use on the board itself, whose serial need not be known (and
+        is left unset). Not for packet streams: the receivers take
+        "localhost" to mean a mock CRS and listen on loopback only.
+        """
+        from .schema import CRS
+
+        hwm = HardwareMap()
+        hwm.add(CRS(hostname="localhost"))
+        hwm.commit()
+        return hwm
 
 
 # vim: sts=4 ts=4 sw=4 tw=78 smarttab expandtab

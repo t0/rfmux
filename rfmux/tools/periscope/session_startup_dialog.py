@@ -11,6 +11,7 @@ import os
 from PyQt6 import QtWidgets, QtCore, QtGui
 import datetime
 from . import settings
+from .board_combo import BoardCombo
 
 
 class UnifiedStartupDialog(QtWidgets.QDialog):
@@ -215,10 +216,13 @@ class UnifiedStartupDialog(QtWidgets.QDialog):
         hardware_layout = QtWidgets.QFormLayout(self.hardware_details)
         hardware_layout.setContentsMargins(20, 10, 0, 10)
         
-        self.serial_input = QtWidgets.QLineEdit()
+        self.board_combo = BoardCombo()
+        self.serial_input = self.board_combo.lineEdit()
         self.serial_input.setPlaceholderText("0042")
-        self.serial_input.setToolTip("Serial number of the CRS board (e.g., 0042 for rfmux0042.local)")
-        hardware_layout.addRow("CRS Serial:", self.serial_input)
+        self.board_combo.setToolTip(
+            "Serial number of the CRS board (e.g., 0042 for rfmux0042.local), "
+            "typed or picked from the boards found on the network")
+        hardware_layout.addRow("CRS Serial:", self.board_combo)
         
         self.module_input = QtWidgets.QSpinBox()
         self.module_input.setRange(1, 8)

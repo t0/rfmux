@@ -26,6 +26,7 @@ from ..core.session_folder import (export_filename, is_session,
                                    newest_session, register_export)
 from ..mock.server import running_mock
 from .record import TRUNC_HELP, is_mock
+from .periscope.board_combo import BoardCombo
 from .periscope.pulse_capture_settings_dialog import PulseCaptureSettingsForm
 from .periscope.settings import APPLICATION, ORGANIZATION
 
@@ -98,10 +99,12 @@ class RecordDialog(QtWidgets.QDialog):
         self.tabs.addTab(run_page, "Run")
 
         # ── Board ────────────────────────────────────────────────
-        self.serial_edit = QtWidgets.QLineEdit()
+        self.board_combo = BoardCombo()
+        self.serial_edit = self.board_combo.lineEdit()
         self.serial_edit.setPlaceholderText("0156, or MOCK")
-        self.serial_edit.setToolTip(
-            "A serial names a board at rfmux<NNNN>.local.  MOCK or 0000 is "
+        self.board_combo.setToolTip(
+            "A serial names a board at rfmux<NNNN>.local; the list holds "
+            "the boards found on the network.  MOCK or 0000 is "
             "the mock server running on this host, Periscope's for one, "
             "whose address is filled in below; MOCK with none running "
             "starts a simulated board of the run's own.")
@@ -117,7 +120,7 @@ class RecordDialog(QtWidgets.QDialog):
         self.modules_edit = QtWidgets.QLineEdit()
         self.modules_edit.setPlaceholderText(
             "1, or 2,3 for one RF line over several modules")
-        add("CRS serial:", self.serial_edit)
+        add("CRS serial:", self.board_combo)
         add("Hostname:", self.hostname_edit)
         add("Modules:", self.modules_edit)
 

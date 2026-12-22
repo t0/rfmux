@@ -129,5 +129,27 @@ def test_hardware_map_with_wafer_and_resonator_csv(tmp_path):
     assert r2.wafer.name == "some_wafer"
 
 
+@pytest.mark.portable
+def test_channels_know_the_resonators_mapped_to_them(tmp_path):
+    """The mappings are loaded after the channels they concern."""
+    (tmp_path / "resonators.csv").write_text("name\tbias_freq\nsteve\t100e6")
+    (tmp_path / "mappings.csv").write_text(
+        "resonator\treadout_channel\nw/steve\t0024/1/5")
+
+    s = rfmux.load_session(
+        f"""
+        !HardwareMap
+        - !CRS {{ serial: "0024" }}
+        - !Wafer
+          name: w
+          resonators: !Resonators "{(tmp_path / 'resonators.csv').as_posix()}"
+        - !ChannelMappings "{(tmp_path / 'mappings.csv').as_posix()}"
+        """
+    )
+    channels = s.query(rfmux.CRS).one().module[1].channel
+    assert channels[5].resonator.name == "steve"
+    assert channels[6].resonator is None
+
+
 if __name__ == "__main__":
     pytest.main([__file__])

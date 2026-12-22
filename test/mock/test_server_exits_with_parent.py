@@ -39,7 +39,9 @@ def test_a_server_exits_when_its_client_is_killed(tmp_path):
     out = tmp_path / "client.out"
     with open(out, "w") as f:
         subprocess.run([sys.executable, "-c", CLIENT], stdout=f,
-                       stderr=subprocess.DEVNULL, timeout=120)
+                       stderr=subprocess.DEVNULL, timeout=120,
+                       # Killed, it leaves its temporary files
+                       env={**os.environ, "TMPDIR": str(tmp_path)})
     server_pid = int(next(line for line in out.read_text().splitlines()
                           if line.strip().isdigit()))
     deadline = time.monotonic() + 15.0

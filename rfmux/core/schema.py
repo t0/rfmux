@@ -99,7 +99,9 @@ class Crate(hardware_map.HWMResource):
 
     slot = relationship(
         "CRS",
-        backref=backref("crate", overlaps="slots"),
+        # Joined, because a board's name includes its crate: a board that is
+        # given to another thread cannot load it there
+        backref=backref("crate", overlaps="slots", lazy="joined"),
         collection_class=attribute_mapped_collection("slot"),
         doc="The Crate's CRS boards, indexed as you would expect.",
     )

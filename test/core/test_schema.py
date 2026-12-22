@@ -170,5 +170,22 @@ def test_a_flavour_hook_runs_for_its_own_document_alone(monkeypatch):
     assert given == [first, second]
 
 
+@pytest.mark.portable
+def test_a_module_has_every_channel_unless_told_which():
+    s = rfmux.HardwareMap()
+    s.add(rfmux.CRS(serial="0024"))
+    s.add(rfmux.CRS(serial="0025", modules=[
+        rfmux.ReadoutModule(module=1, channels=[rfmux.ReadoutChannel(channel=7)])]))
+    s.commit()
+
+    every, one = s.query(rfmux.CRS).order_by(rfmux.CRS.serial)
+    assert sorted(every.module) == list(range(1, 9))
+    for module in every.modules:
+        assert sorted(module.channel) == list(range(1, 1025))
+    assert repr(every.module[2].channel[7]) == (
+        "CRS(0024).ReadoutModule(2).ReadoutChannel(7)")
+    assert list(one.module[1].channel) == [7]
+
+
 if __name__ == "__main__":
     pytest.main([__file__])

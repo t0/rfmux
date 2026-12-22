@@ -57,7 +57,6 @@ class HWMQuery(sqlalchemy.orm.Query):
     """
 
     _algorithm_registry = {}
-    _attribute_registry = {}
 
     @property
     def hwm(self):
@@ -156,7 +155,7 @@ class HWMQuery(sqlalchemy.orm.Query):
         return self._call_proto(attrs, [[]] * len(attrs))
 
     def __dir__(self):
-        """Retrieve and cache a list of interesting attributes.
+        """Retrieve a list of interesting attributes.
 
         This method allows inspection and tab-completion of the attributes of
         a query object that depend on the type of ORM objects in the query.
@@ -164,11 +163,7 @@ class HWMQuery(sqlalchemy.orm.Query):
         When the `dir()` function is called on a non-empty HWMQuery instance,
         a list is created of (1) attributes of the query, (2) attributes of
         the objects it contains, and (3) any macros or algorithms that are
-        associated with the object type.  The list is created once and cached
-        in the class-level HWMQuery._attribute_registry dictionary. In an
-        interactive IPython session, this registry is automatically populated
-        as a hardware map is constructed (loaded), and includes items for all
-        ORM object types that are found in the hardware map.
+        associated with the object type.
         """
 
         # empty query
@@ -179,34 +174,21 @@ class HWMQuery(sqlalchemy.orm.Query):
         if not isinstance(self.column_descriptions[0]["type"], type):
             return dir(HWMQuery)
 
-        # Check cache first
-        for cls in self._attribute_registry:
-            if issubclass(self.column_descriptions[0]["type"], cls):
-                return self._attribute_registry[cls]
-
         s = set(dir(HWMQuery))
         s.update(dir(super()))
 
         # Add methods/properties from sub-objects
-        empty = True
-        for x in self:
+        x = self.first()
+        if x is not None:
             s.update(dir(x.__class__))
             s.update(dir(x))
-            empty = False
-            break
 
         # Add algorithms from the registry.
         for cls in self._algorithm_registry:
             if issubclass(self.column_descriptions[0]["type"], cls):
                 s.update(list(self._algorithm_registry[cls]))
 
-        # Add to cache
-        s = list(s)
-        s.sort()
-        if not empty:
-            HWMQuery._attribute_registry[self.column_descriptions[0]["type"]] = s
-
-        return s
+        return sorted(s)
 
     def _call_proto(self, funcs, zip_args, *args, **kwargs):
         """Generate a function suitable for queueing a call and return it."""

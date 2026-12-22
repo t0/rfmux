@@ -11,7 +11,11 @@ from sqlalchemy.orm.collections import attribute_mapped_collection
 from . import hardware_map
 from .hardware_map import Boolean, HWMResource, HWMQuery
 
+import asyncio
+import concurrent.futures
+import contextlib
 import sqlalchemy
+import threading
 import tuber
 
 
@@ -110,6 +114,34 @@ class Crate(hardware_map.HWMResource):
         return f"{self.__class__.__name__}({self.serial})"
 
 
+class _Unresolved:
+    """Something of a board's that is yet to be resolved.
+
+    How it is used tells what it is. A method is called and awaited, and
+    resolves its board as part of that: boards called in parallel resolve in
+    parallel. A constant has its values read (crs.UNITS.VOLTS), which cannot
+    be awaited, so that blocks.
+    """
+
+    def __init__(self, crs, name):
+        self._crs = crs
+        self._name = name
+
+    def __repr__(self):
+        return f"<{self._name} of {self._crs!r}, which is not resolved yet>"
+
+    async def __call__(self, *args, **kwargs):
+        await self._crs.resolve()
+        return await getattr(self._crs, self._name)(*args, **kwargs)
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        if not self._crs._tuber_resolved:
+            self._crs._resolve_and_block()
+        return getattr(getattr(self._crs, self._name), name)
+
+
 class CRS(hardware_map.HWMResource, tuber.TuberObject):
     __tablename__ = "crs"
     __table_args__ = (UniqueConstraint("serial"),)
@@ -134,12 +166,12 @@ class CRS(hardware_map.HWMResource, tuber.TuberObject):
             self.modules = [ReadoutModule(module=m + 1) for m in range(8)]
 
         hardware_map.HWMResource.__init__(self, *args, **kwargs)
-        tuber.TuberObject.__init__(
-            self, "Dfmux", hostname=self.tuber_hostname, convert_json=True
-        )
+        self.reconstruct()
 
     @sqlalchemy.orm.reconstructor
     def reconstruct(self):
+        self._resolving = {}  # by event loop
+        self._resolve_lock = threading.Lock()
         tuber.TuberObject.__init__(
             self, "Dfmux", hostname=self.tuber_hostname, convert_json=True
         )
@@ -199,8 +231,56 @@ class CRS(hardware_map.HWMResource, tuber.TuberObject):
             "I need serial or crate information."
         )
 
+    def __getattr__(self, name):
+        # Private names are never the board's: SQLAlchemy and IPython probe
+        # for them.
+        if name.startswith("_") or self.__dict__.get("_tuber_resolved", True):
+            return super().__getattr__(name)
+        return _Unresolved(self, name)
+
+    def __dir__(self):
+        # Tab completion asks for this. Someone is waiting, so a board that is
+        # slow to answer completes with its methods the next time.
+        if not self.__dict__.get("_tuber_resolved", True):
+            with contextlib.suppress(Exception):
+                self._resolve_and_block(timeout=1)
+        return super().__dir__()
+
+    def _resolve_and_block(self, timeout=None):
+        """Resolve from synchronous code. A timeout ends the wait, and leaves
+        the board to resolve in the background."""
+        done = concurrent.futures.Future()
+
+        def run():
+            try:
+                done.set_result(asyncio.run(self.resolve()))
+            except Exception as e:
+                done.set_exception(e)
+
+        # On another thread, as this one may be running an event loop
+        threading.Thread(target=run, daemon=True, name="rfmux-resolve").start()
+        done.result(timeout)
+
+    def _resolve_meta(self, meta):
+        # Threads may each have asked the board
+        with self._resolve_lock:
+            return super()._resolve_meta(meta)
+
     async def resolve(self):
-        await self.tuber_resolve()
+        """Resolve the board now, rather than when it is first used.
+
+        Calls that need it at the same time share one request, and its
+        failure. The next call after a failure asks again.
+        """
+        if self._tuber_resolved:
+            return
+        loop = asyncio.get_running_loop()
+        task = self._resolving.get(loop)
+        if task is None:
+            task = self._resolving[loop] = loop.create_task(self.tuber_resolve())
+            task.add_done_callback(lambda _: self._resolving.pop(loop))
+        # Shielded, for one caller's cancellation to leave the others be
+        await asyncio.shield(task)
 
 
 @ArgumentFiller(

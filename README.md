@@ -98,7 +98,6 @@ import rfmux
 # Connect to a CRS board
 s = rfmux.load_session('!HardwareMap [ !CRS { serial: "0033" } ]')
 crs = s.query(rfmux.CRS).one()
-await crs.resolve()
 
 # Acquire samples
 samples = await crs.get_samples(1000, channel=1, module=1)

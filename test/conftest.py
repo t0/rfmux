@@ -57,6 +57,16 @@ def _isolate_qsettings(tmp_path_factory):
     periscope_settings._get_settings = original
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _no_real_boards():
+    """An empty network, so no test depends on the boards near the machine.
+    A test that wants boards patches ``discovery.boards`` itself."""
+    from rfmux.core import discovery
+    original, discovery.boards = discovery.boards, lambda wait=0.0: []
+    yield
+    discovery.boards = original
+
+
 def pytest_collection_modifyitems(config, items):
     """Mark hardware tests by the fixtures they request.
 

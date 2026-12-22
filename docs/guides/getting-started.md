@@ -30,6 +30,20 @@ its names.
 To resolve ahead of time, `await crs.resolve()`. Until a board resolves,
 `hasattr(crs, ...)` is true of any name.
 
+A session can also be made of the boards found on the local network (see
+[CRS Board Discovery](networking.md#crs-board-discovery)):
+
+```python
+s = rfmux.HardwareMap.discover()
+await s.query(rfmux.CRS).get_firmware_release()   # one for each board
+```
+
+It holds every board present at that moment, including any that somebody else
+is using: name the serials in a script that changes settings.
+
+On the board itself, `rfmux.HardwareMap.localhost()` is a session holding just
+that board, with no need to know its serial.
+
 ## Mock Mode for Offline Development
 
 Mock mode emulates CRS hardware and KID arrays without physical hardware:

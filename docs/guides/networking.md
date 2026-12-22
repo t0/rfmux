@@ -175,20 +175,30 @@ Windows may prompt for firewall permission when running `py_get_samples` for the
 
 ## CRS Board Discovery
 
-CRS boards advertise via mDNS/Bonjour as `rfmux<serial>.local`:
+CRS boards answer to `rfmux<serial>.local` over mDNS/Bonjour, and advertise
+themselves as `_crs-rfmux._tcp`. Periscope's startup dialog and the record
+dialog list the boards they find; from Python:
+
+```python
+rfmux.HardwareMap.discover().query(rfmux.CRS).all()   # [CRS(0033), ...]
+```
+
+From a shell:
 
 ```bash
 # Ping a CRS board
 ping rfmux0033.local
 
-# Check mDNS resolution (Linux)
-avahi-browse -a
+# List the boards on the network (Linux)
+avahi-browse -rt _crs-rfmux._tcp
 
-# Check mDNS resolution (macOS)
-dns-sd -B _http._tcp
+# List the boards on the network (macOS)
+dns-sd -B _crs-rfmux._tcp
 ```
 
-If mDNS doesn't work, specify the IP address directly in your hardware map YAML:
+Discovery needs UDP port 5353 open to multicast (224.0.0.251), on the same
+network segment as the board. If mDNS doesn't work, specify the IP address
+directly in your hardware map YAML:
 
 ```yaml
 !HardwareMap

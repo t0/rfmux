@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.9.0](https://github.com/t0/rfmux/compare/v1.8.0...v1.9.0) (2026-12-23)
+
+
+### Features
+
+* **commission:** commission a new CRS board from rfmux ([ca5d6b3](https://github.com/t0/rfmux/commit/ca5d6b3a2a6ae6cefe22b778ce9ffc0ed9812b8b))
+* **core:** boards resolve themselves when first used ([79a7587](https://github.com/t0/rfmux/commit/79a7587684cf6b123492056ee3cf41cfe7456e3b))
+* **core:** find CRS boards on the local network ([5e70a08](https://github.com/t0/rfmux/commit/5e70a08df7bf249e2cf9b0faeddbe9e4d8429fd0))
+
+
+### Bug Fixes
+
+* **algorithms:** py_get_pfb_samples runs on any thread ([3e3a84a](https://github.com/t0/rfmux/commit/3e3a84a9e47b2389baf7db7621d881004b50fb5e))
+* **core:** close a hardware map's database before removing it ([8433f0a](https://github.com/t0/rfmux/commit/8433f0a53bc0e817d04486efcc3b9240758b516b))
+* **core:** keep the mock out of later sessions ([c18fc0f](https://github.com/t0/rfmux/commit/c18fc0fbe21a546afad71015204281c3b2bb6697))
+* **core:** share a hardware map's data between threads ([a3ccc66](https://github.com/t0/rfmux/commit/a3ccc6686c9f6db208788f7c76e18270d67ea02e))
+
+
+### Performance Improvements
+
+* **core:** insert a module's channels in bulk ([fa1a88b](https://github.com/t0/rfmux/commit/fa1a88bcf52b80fc11660dfd85a9e640260715f8))
+
 ## [1.8.0](https://github.com/t0/rfmux/compare/v1.7.0...v1.8.0) (2026-12-01)
 
 

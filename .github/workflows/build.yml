@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, ubuntu-26.04-arm, windows-latest, macos-latest]
         python-version: ["3.12"]
 
     steps:
@@ -71,8 +71,12 @@ jobs:
         pytest test/streamer/test_packets.py -v
 
   fastrx-veth:
-    name: fastrxd on a veth pair (copy-mode AF_XDP)
-    runs-on: ubuntu-26.04
+    name: fastrxd on a veth pair (copy-mode AF_XDP) on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
     steps:
     - uses: actions/checkout@v7
 
@@ -102,6 +106,12 @@ jobs:
         CRS_EMBEDDED: "1"
       run: |
         test/streamer/test_fastrxd_veth -v -rs
+
+    - name: Run fastrx file format tests
+      env:
+        CRS_EMBEDDED: "1"
+      run: |
+        pytest test/test_fastrx_file.py -v -rs
 
   build-wheels:
     name: Build Wheels

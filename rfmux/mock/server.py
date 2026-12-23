@@ -6,7 +6,9 @@ import asyncio
 import json
 import os
 import socket
+import sys
 import time
+import types
 import multiprocessing
 from aiohttp import web
 import atexit
@@ -21,7 +23,10 @@ from ..core.schema import CRS as BaseCRS
 # DO NOT import algorithms on the server side
 # Algorithms should only run on the client side
 
-mp_ctx = multiprocessing.get_context()
+# Never forked: on GNU OpenMP, numba's threading layer where there is no TBB
+# (Linux on ARM), numba terminates a forked child that enters a parallel
+# region after its parent has.
+mp_ctx = multiprocessing.get_context("spawn")
 
 # Every mock session started in this interpreter, shut down together by one
 # atexit handler.  atexit runs handlers sequentially, so one join per server
@@ -88,6 +93,21 @@ def _shutdown_all_servers():
 atexit.register(_shutdown_all_servers)
 
 
+def _start(process):
+    """Start *process* without handing it the caller's ``__main__``.
+
+    A spawned child imports its parent's main script, so one with no
+    ``if __name__ == "__main__"`` guard would run again inside the server.
+    The server needs nothing from it.
+    """
+    main = sys.modules["__main__"]
+    sys.modules["__main__"] = types.ModuleType("__main__")
+    try:
+        process.start()
+    finally:
+        sys.modules["__main__"] = main
+
+
 def yaml_hook(hwm):
     """Patch up the HWM using mock Dfmuxes instead of real ones.
 
@@ -130,7 +150,7 @@ def yaml_hook(hwm):
     l = mp_ctx.Semaphore(0)
 
     p = ServerProcess(sockets=sockets, model_configs=model_configs, lock=l)
-    p.start()
+    _start(p)
     l.acquire()
 
     # Shut down by _shutdown_all_servers(), registered at import.
@@ -191,7 +211,7 @@ def running_mock():
         return None
 
 
-# Start up a web server. This is a distinct process, so COW semantics.
+# The web server, in a process of its own.
 class ServerProcess(mp_ctx.Process):
     daemon = True
 
@@ -202,10 +222,10 @@ class ServerProcess(mp_ctx.Process):
         super().__init__()
 
     def run(self):
-        # Undo any CPU pinning inherited across fork().  Periscope pins
+        # Undo any CPU pinning inherited from the parent.  Periscope pins
         # its GUI thread to a single core (periscope/utils.py
-        # pin_current_thread_to_core) BEFORE this process is forked, and
-        # fork inherits the affinity mask — which would confine the
+        # pin_current_thread_to_core) BEFORE this process starts, and a
+        # child inherits the affinity mask — which would confine the
         # whole simulation, streamer thread and every numba worker, to
         # one core.  The pin is meant for the Qt event loop, not for a
         # compute-bound child.

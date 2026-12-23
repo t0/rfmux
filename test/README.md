@@ -150,9 +150,7 @@ process group). `test/test_fastrx_file.py` runs each format test against two
 readers, and the cases for the fastrx extension's reader skip unless the
 extension was built. That needs Linux with clang, libxdp, libbpf and
 liburing present at install time (`rfmux/streamer/CMakeLists.txt`).
-`test/tools/test_parser_dirfile.py` skips unless pygetdata is installed:
-it is a default dependency everywhere but Linux aarch64, which has no
-pygetdata wheel. Two tests skip on Windows:
+Two tests skip on Windows:
 `test_mock_capture_and_parser_cover_the_same_stretch`, because
 `rfmux record` starts its parser as an asyncio subprocess, which the selector
 event loop used there does not support, and
@@ -163,12 +161,12 @@ event loop used there does not support, and
 ## CI
 
 `.github/workflows/periscope-tests.yml` runs the quick tier and the acquisition
-tier on ubuntu, windows and macos, with `fail-fast: false`. Between them that is
-every test that does not need a board, with one exception: no workflow runs
-`test/test_fastrx_file.py`. `periscope-tests.yml` installs neither libxdp,
-libbpf nor liburing, so the file skips at collection there, and `build.yml`
-builds fastrx with `FASTRX_REQUIRED=ON` but runs only
-`test/streamer/test_packets.py`.
+tier on ubuntu (x86_64 and aarch64), windows and macos, with
+`fail-fast: false`. Between them that is every test that does not need a board,
+except the ones that need fastrx: `periscope-tests.yml` installs neither libxdp,
+libbpf nor liburing, so those skip there. `build.yml` builds fastrx with
+`FASTRX_REQUIRED=ON` on both Linux architectures, and its `fastrx-veth` job runs
+`test/streamer/test_fastrxd_veth` and `test/test_fastrx_file.py`.
 
 It triggers on push and pull request against `main`, plus `workflow_dispatch`. A
 long-lived branch gets **no CI until it opens a PR**, so run the tiers locally

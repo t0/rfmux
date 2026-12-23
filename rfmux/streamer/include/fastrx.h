@@ -74,6 +74,17 @@ static inline uint64_t fastrxd_frame_of(uint64_t frag_off) {
 
 #define FASTRXD_CACHELINE 64
 
+/* Spin-wait hint: this thread is polling. */
+static inline void cpu_relax() {
+#if defined(__x86_64__)
+	__builtin_ia32_pause();
+#elif defined(__aarch64__)
+	__asm__ __volatile__("yield");
+#else
+# error "cpu_relax: unsupported architecture"
+#endif
+}
+
 struct fastrxd_desc_ring {
 	alignas(FASTRXD_CACHELINE) std::atomic<uint32_t> head;  /* written by fastrxd */
 	alignas(FASTRXD_CACHELINE) std::atomic<uint32_t> tail;  /* written by the client */

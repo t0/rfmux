@@ -27,8 +27,8 @@ sudo apt-get install libxcb-cursor0
 ## Installation from PyPI
 
 **New (Jan 2025):** rfmux is now available on PyPI with pre-built wheels for
-common platforms (Linux x86_64, macOS, Windows). No compiler needed for most
-users.
+common platforms (Linux x86_64 and aarch64, macOS, Windows). No compiler
+needed for most users.
 
 ### Using uv (recommended)
 

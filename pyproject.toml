@@ -44,10 +44,8 @@ dependencies = [
   "numpy",
   "psutil",
   # "rfmux parser --dirfile" and the dirfile "rfmux record" writes.  The
-  # wheels (Linux x86_64, macOS, Windows) carry libgetdata themselves;
-  # Linux aarch64 has no wheel and no sdist, so it goes without, and
-  # pygetdata is imported only on the paths that use it.
-  "pygetdata; platform_machine != 'aarch64'",
+  # wheels carry libgetdata themselves.
+  "pygetdata",
   "pyqtgraph",
   "pyyaml",
   "qtconsole",
@@ -109,7 +107,7 @@ fallback_version = "0.0.0"
 [tool.uv]
 exclude-newer = "3 weeks"
 # Ours: no cooling-off period for our own releases
-exclude-newer-package = { tuber-client = false }
+exclude-newer-package = { tuber-client = false, pygetdata = false }
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

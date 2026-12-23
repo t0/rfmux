@@ -150,15 +150,13 @@ process group). `test/test_fastrx_file.py` runs each format test against two
 readers, and the cases for the fastrx extension's reader skip unless the
 extension was built. That needs Linux with clang, libxdp, libbpf and
 liburing present at install time (`rfmux/streamer/CMakeLists.txt`).
-`test/tools/test_parser_dirfile.py` skips unless pygetdata is installed:
-it is a default dependency everywhere but Linux aarch64, which has no
-pygetdata wheel. Two tests skip on Windows:
+Two tests skip on Windows:
 `test_mock_capture_and_parser_cover_the_same_stretch`, because
 `rfmux record` starts its parser as an asyncio subprocess, which the selector
 event loop used there does not support, and
 `test/mock/test_server_exits_with_parent.py`, which kills its client with
 `SIGKILL`. With fastrx built and the test group installed, every tier below
-`hardware` reports zero skips on Linux x86_64.
+`hardware` reports zero skips on Linux.
 
 ## CI
 
